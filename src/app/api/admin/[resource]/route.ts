@@ -1,4 +1,7 @@
 import { NextResponse } from 'next/server';
+
+export const dynamic = 'force-dynamic';
+export const revalidate = 0;
 import { getAdminAuth, isFirebaseAdminConfigured, verifyStaffFromRequest } from '@/lib/firebase/admin';
 import { isGoogleDriveConfiguredAsync } from '@/lib/google/drive';
 import { isRazorpayConfigured } from '@/lib/payments/razorpay';
@@ -121,27 +124,34 @@ export async function GET(
     const googleAccessToken = request.headers.get('x-google-drive-token') || undefined;
     const googleDriveReady = await isGoogleDriveConfiguredAsync(bearerToken, googleAccessToken);
 
-    return NextResponse.json({
-      actor,
-      integrations: {
-        firebaseAdmin: isFirebaseAdminConfigured,
-        googleDrive: googleDriveReady,
-        razorpay: isRazorpayConfigured,
-        mailer: Boolean(
-          process.env.RESEND_API_KEY || (process.env.SMTP_USER && process.env.SMTP_PASS)
-        ),
+    return NextResponse.json(
+      {
+        actor,
+        integrations: {
+          firebaseAdmin: isFirebaseAdminConfigured,
+          googleDrive: googleDriveReady,
+          razorpay: isRazorpayConfigured,
+          mailer: Boolean(
+            process.env.RESEND_API_KEY || (process.env.SMTP_USER && process.env.SMTP_PASS)
+          ),
+        },
+        catalogue,
+        workshops,
+        workshopRegistrations,
+        contactMessages,
+        journal,
+        siteSettings,
+        enquiries,
+        orders,
+        users,
+        mediaAssets,
       },
-      catalogue,
-      workshops,
-      workshopRegistrations,
-      contactMessages,
-      journal,
-      siteSettings,
-      enquiries,
-      orders,
-      users,
-      mediaAssets,
-    });
+      {
+        headers: {
+          'Cache-Control': 'no-store, no-cache, must-revalidate, max-age=0',
+        },
+      }
+    );
   } catch (err: unknown) {
     console.error('GET /api/admin/[resource] error:', err);
     return NextResponse.json(
@@ -352,6 +362,7 @@ export async function POST(
         await saveCity(body.data as CityRecord);
         return NextResponse.json({ ok: true });
       }
+      return NextResponse.json({ error: 'Unknown workshops kind' }, { status: 400 });
     }
 
     if (resource === 'journal') {

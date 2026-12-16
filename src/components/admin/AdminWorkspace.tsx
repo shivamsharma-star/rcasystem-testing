@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import {
   AlertTriangle,
@@ -232,6 +232,7 @@ export function AdminWorkspace() {
   const [fetching, setFetching] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
 
   // Order creation modal from catalogue enquiry OR workshop registration
   const [confirmingEnquiry, setConfirmingEnquiry] = useState<EnquiryRecord | null>(null);
@@ -321,15 +322,34 @@ export function AdminWorkspace() {
     setError(null);
     try {
       const headers = await getAuthHeaders();
-      const res = await fetch('/api/admin/overview', { headers });
+      const res = await fetch('/api/admin/overview', { headers, cache: 'no-store' });
       if (!res.ok) {
         const j = (await res.json()) as { error?: string };
         setError(j.error || 'Unable to load admin dashboard.');
-        setData(null);
       } else {
         const payload = (await res.json()) as OverviewPayload;
         if (user && !payload.integrations?.firebaseAdmin) {
-          const [fsUsers, fsEnquiries, fsWsRegs, fsContacts, fsOrders, fsSubtypes, fsGroups, fsThemes, fsArtworks, fsWsEvents, fsCities, fsWsConfig] = await Promise.all([
+          const [
+            fsSeedState,
+            fsUsers,
+            fsEnquiries,
+            fsWsRegs,
+            fsContacts,
+            fsOrders,
+            fsSubtypes,
+            fsGroups,
+            fsThemes,
+            fsArtworks,
+            fsCustomCats,
+            fsSizes,
+            fsJournal,
+            fsSiteSettings,
+            fsMediaAssets,
+            fsWsEvents,
+            fsCities,
+            fsWsConfig,
+          ] = await Promise.all([
+            fetchDocDirectFromFirestore<{ seededAt?: string }>('integrations', 'seedState'),
             listAllUsersFromFirestore(),
             listAllEnquiriesFromFirestore(),
             listAllWorkshopRegistrationsFromFirestore(),
@@ -339,45 +359,76 @@ export function AdminWorkspace() {
             listCollectionDirectFromFirestore<GroupRecord>('groups'),
             listCollectionDirectFromFirestore<ThemeRecord>('themes'),
             listCollectionDirectFromFirestore<ArtworkRecord>('artworks'),
+            listCollectionDirectFromFirestore<CustomCategoryRecord>('customCategories'),
+            listCollectionDirectFromFirestore<MasterSize>('sizes'),
+            listCollectionDirectFromFirestore<JournalPostRecord>('journal'),
+            fetchDocDirectFromFirestore<SiteSettingsHome>('siteSettings', 'home'),
+            listCollectionDirectFromFirestore<MediaAssetRecord>('mediaAssets'),
             listCollectionDirectFromFirestore<WorkshopEventRecord>('workshopEvents'),
             listCollectionDirectFromFirestore<CityRecord>('cities'),
             fetchDocDirectFromFirestore<WorkshopConfig>('workshops', 'config'),
           ]);
 
-          const mergeCollectionById = <T extends { id: string }>(base: T[], incoming: T[] | null) => {
-            if (!incoming || incoming.length === 0) return base;
+          const isSeeded = Boolean(fsSeedState?.seededAt);
+          const pickOrMerge = <T extends { id: string }>(base: T[], incoming: T[] | null) => {
+            if (!incoming) return base;
+            if (isSeeded) return incoming;
+            if (incoming.length === 0) return base;
             const map = new Map<string, T>();
             for (const x of base) map.set(x.id, x);
             for (const x of incoming) map.set(x.id, x);
             return Array.from(map.values());
           };
 
-          payload.catalogue.groups = mergeCollectionById(payload.catalogue.groups, fsGroups).sort(
-            (a, b) => a.order - b.order
+          payload.catalogue.groups = pickOrMerge(payload.catalogue.groups, fsGroups).sort(
+            (a, b) => (a.order ?? 999) - (b.order ?? 999)
           );
-          payload.catalogue.themes = mergeCollectionById(payload.catalogue.themes, fsThemes).sort(
-            (a, b) => a.order - b.order
+          payload.catalogue.themes = pickOrMerge(payload.catalogue.themes, fsThemes).sort(
+            (a, b) => (a.order ?? 999) - (b.order ?? 999)
           );
-          payload.catalogue.artworks = mergeCollectionById(
+          payload.catalogue.artworks = pickOrMerge(
             payload.catalogue.artworks,
             fsArtworks
-          ).sort((a, b) => a.featuredOrder - b.featuredOrder);
-          payload.catalogue.subtypes = mergeCollectionById(
+          ).sort((a, b) => (a.featuredOrder ?? 999) - (b.featuredOrder ?? 999));
+          payload.catalogue.subtypes = pickOrMerge(
             payload.catalogue.subtypes || [],
             fsSubtypes
-          ).sort((a, b) => a.order - b.order);
+          ).sort((a, b) => (a.order ?? 999) - (b.order ?? 999));
+          payload.catalogue.customCategories = pickOrMerge(
+            payload.catalogue.customCategories || [],
+            fsCustomCats
+          ).sort((a, b) => (a.order ?? 999) - (b.order ?? 999));
+          if (fsSizes && fsSizes.length > 0) {
+            payload.catalogue.sizes = pickOrMerge(payload.catalogue.sizes, fsSizes).sort(
+              (a, b) => (a.slotIndex ?? 999) - (b.slotIndex ?? 999)
+            );
+          }
+
+          if (fsJournal) {
+            payload.journal = pickOrMerge(payload.journal, fsJournal).sort((a, b) =>
+              (b.publishedAt || '').localeCompare(a.publishedAt || '')
+            );
+          }
+          if (fsSiteSettings) {
+            payload.siteSettings = { ...payload.siteSettings, ...fsSiteSettings };
+          }
+          if (fsMediaAssets && fsMediaAssets.length > 0) {
+            payload.mediaAssets = pickOrMerge(payload.mediaAssets || [], fsMediaAssets).sort(
+              (a, b) => (b.createdAt || '').localeCompare(a.createdAt || '')
+            );
+          }
 
           if (fsWsConfig) {
             payload.workshops.config = { ...payload.workshops.config, ...fsWsConfig };
           }
-          if (fsWsEvents && fsWsEvents.length > 0) {
-            payload.workshops.events = mergeCollectionById(
+          if (fsWsEvents) {
+            payload.workshops.events = pickOrMerge(
               payload.workshops.events,
               fsWsEvents
             ).sort((a, b) => a.date.localeCompare(b.date));
           }
-          if (fsCities && fsCities.length > 0) {
-            payload.workshops.cities = mergeCollectionById(
+          if (fsCities) {
+            payload.workshops.cities = pickOrMerge(
               payload.workshops.cities || [],
               fsCities
             );
@@ -479,10 +530,24 @@ export function AdminWorkspace() {
     }
   }, [isAuthorizedStaff, loadOverview]);
 
-  const notify = (msg: string) => {
+  const notify = useCallback((msg: string) => {
     setToast(msg);
-    window.setTimeout(() => setToast(null), 4000);
-  };
+    if (toastTimerRef.current) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    toastTimerRef.current = window.setTimeout(() => {
+      setToast(null);
+      toastTimerRef.current = null;
+    }, 4500);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) {
+        window.clearTimeout(toastTimerRef.current);
+      }
+    };
+  }, []);
 
   const postAdmin = async (
     resource: string,
@@ -504,113 +569,110 @@ export function AdminWorkspace() {
     }
 
     if (user && !data?.integrations?.firebaseAdmin && method === 'DELETE') {
-      try {
-        const body = payload as Record<string, unknown>;
-        const targetId = String(body.id || '');
-        if (resource === 'catalogue' && targetId) {
-          const collectionByKind: Record<string, string> = {
-            artwork: 'artworks',
-            theme: 'themes',
-            group: 'groups',
-            custom_category: 'customCategories',
-            subtype: 'subtypes',
-          };
-          const col = collectionByKind[String(body.kind || '')];
-          if (col) await deleteDocDirectToFirestore(col, targetId);
-        } else if (resource === 'workshops' && targetId) {
-          await deleteDocDirectToFirestore(
-            body.kind === 'city' ? 'cities' : 'workshopEvents',
-            targetId
-          );
-        } else if (resource === 'journal' && targetId) {
-          await deleteDocDirectToFirestore('journal', targetId);
-        }
-      } catch (fsErr) {
-        console.warn('Client Firestore delete warning:', fsErr);
+      const body = payload as Record<string, unknown>;
+      const targetId = String(body.id || '');
+      if (resource === 'catalogue' && targetId) {
+        const collectionByKind: Record<string, string> = {
+          artwork: 'artworks',
+          theme: 'themes',
+          group: 'groups',
+          custom_category: 'customCategories',
+          subtype: 'subtypes',
+        };
+        const col = collectionByKind[String(body.kind || '')];
+        if (col) await deleteDocDirectToFirestore(col, targetId);
+      } else if (resource === 'workshops' && targetId) {
+        await deleteDocDirectToFirestore(
+          body.kind === 'city' ? 'cities' : 'workshopEvents',
+          targetId
+        );
+      } else if (resource === 'journal' && targetId) {
+        await deleteDocDirectToFirestore('journal', targetId);
       }
     }
 
     if (user && !data?.integrations?.firebaseAdmin && method !== 'DELETE') {
-      try {
-        const body = payload as Record<string, unknown>;
-        if (resource === 'settings' && body.data) {
-          await saveDocDirectToFirestore('siteSettings', 'home', body.data as Record<string, unknown>);
-        } else if (resource === 'catalogue' && body.kind === 'artwork' && body.data) {
-          const art = body.data as ArtworkRecord;
-          await saveDocDirectToFirestore('artworks', art.id, art as unknown as Record<string, unknown>);
-        } else if (resource === 'catalogue' && body.kind === 'theme' && body.data) {
-          const th = body.data as ThemeRecord;
-          await saveDocDirectToFirestore('themes', th.id, th as unknown as Record<string, unknown>);
-        } else if (resource === 'catalogue' && body.kind === 'group' && body.data) {
-          const grp = body.data as GroupRecord;
-          await saveDocDirectToFirestore('groups', grp.id, grp as unknown as Record<string, unknown>);
-        } else if (resource === 'catalogue' && body.kind === 'custom_category' && body.data) {
-          const cat = body.data as CustomCategoryRecord;
-          await saveDocDirectToFirestore('customCategories', cat.id, cat as unknown as Record<string, unknown>);
-        } else if (resource === 'catalogue' && body.kind === 'subtype' && body.data) {
-          const sub = body.data as SubtypeRecord;
-          await saveDocDirectToFirestore('subtypes', sub.id, sub as unknown as Record<string, unknown>);
-        } else if (resource === 'journal') {
-          const post = (body.data ?? body) as JournalPostRecord;
-          if (post?.id) {
-            await saveDocDirectToFirestore('journal', post.id, post as unknown as Record<string, unknown>);
-          }
-        } else if (resource === 'workshops' && body.kind === 'event' && body.data) {
-          const ev = body.data as WorkshopEventRecord;
-          await saveDocDirectToFirestore('workshopEvents', ev.id, ev as unknown as Record<string, unknown>);
-        } else if (resource === 'workshops' && body.kind === 'config' && body.data) {
-          await saveDocDirectToFirestore('workshops', 'config', body.data as Record<string, unknown>);
-        } else if (resource === 'workshops' && body.kind === 'city' && body.data) {
-          const city = body.data as CityRecord;
-          await saveDocDirectToFirestore('cities', city.id, city as unknown as Record<string, unknown>);
-        } else if (resource === 'enquiries' && body.id && body.status) {
-          await updateEnquiryDirectToFirestore(String(body.id), {
-            status: body.status as EnquiryRecord['status'],
-          });
-        } else if (resource === 'workshop-registrations' && body.id && body.status) {
-          await updateWorkshopRegistrationDirectToFirestore(String(body.id), {
-            status: body.status as WorkshopRegistrationStatus,
-          });
-        } else if (resource === 'contact-messages' && body.id && body.status) {
-          await updateContactMessageDirectToFirestore(
-            String(body.id),
-            body.status as ContactMessageStatus
-          );
-        } else if (resource === 'orders' && json.order) {
-          await saveDocDirectToFirestore(
-            'orders',
-            json.order.id,
-            json.order as unknown as Record<string, unknown>
-          );
-          if (json.order.enquiryId) {
-            await updateEnquiryDirectToFirestore(json.order.enquiryId, {
-              status: 'converted_to_order',
-              linkedOrderRef: json.order.orderRef,
-            });
-          }
-          if (json.order.workshopRegistrationId) {
-            await updateWorkshopRegistrationDirectToFirestore(json.order.workshopRegistrationId, {
-              status: 'confirmed',
-              linkedOrderRef: json.order.orderRef,
-            });
-          }
-        } else if (resource === 'payments-approve') {
-          const resultPayload = (json as { result?: { order?: OrderRecord; payment?: PaymentRecord } }).result;
-          if (resultPayload?.order && resultPayload?.payment) {
-            await updateOrderDirectToFirestore(resultPayload.order.id, resultPayload.order);
-            await savePaymentDirectToFirestore(resultPayload.order.id, resultPayload.payment);
-          }
-        } else if (resource === 'roles' && body.uid) {
-          await updateUserAdminDirectToFirestore(String(body.uid), Boolean(body.isAdmin));
-        } else if (resource === 'seed' && data) {
-          await saveDocDirectToFirestore('siteSettings', 'home', data.siteSettings as unknown as Record<string, unknown>);
-          for (const g of data.catalogue.groups) await saveDocDirectToFirestore('groups', g.id, g as unknown as Record<string, unknown>);
-          for (const t of data.catalogue.themes) await saveDocDirectToFirestore('themes', t.id, t as unknown as Record<string, unknown>);
-          for (const s of data.catalogue.subtypes || []) await saveDocDirectToFirestore('subtypes', s.id, s as unknown as Record<string, unknown>);
-          for (const a of data.catalogue.artworks) await saveDocDirectToFirestore('artworks', a.id, a as unknown as Record<string, unknown>);
+      const body = payload as Record<string, unknown>;
+      if (resource === 'settings' && body.data) {
+        await saveDocDirectToFirestore('siteSettings', 'home', body.data as Record<string, unknown>);
+      } else if (resource === 'catalogue' && body.kind === 'artwork' && body.data) {
+        const art = body.data as ArtworkRecord;
+        await saveDocDirectToFirestore('artworks', art.id, art as unknown as Record<string, unknown>);
+      } else if (resource === 'catalogue' && body.kind === 'theme' && body.data) {
+        const th = body.data as ThemeRecord;
+        await saveDocDirectToFirestore('themes', th.id, th as unknown as Record<string, unknown>);
+      } else if (resource === 'catalogue' && body.kind === 'group' && body.data) {
+        const grp = body.data as GroupRecord;
+        await saveDocDirectToFirestore('groups', grp.id, grp as unknown as Record<string, unknown>);
+      } else if (resource === 'catalogue' && body.kind === 'custom_category' && body.data) {
+        const cat = body.data as CustomCategoryRecord;
+        await saveDocDirectToFirestore('customCategories', cat.id, cat as unknown as Record<string, unknown>);
+      } else if (resource === 'catalogue' && body.kind === 'subtype' && body.data) {
+        const sub = body.data as SubtypeRecord;
+        await saveDocDirectToFirestore('subtypes', sub.id, sub as unknown as Record<string, unknown>);
+      } else if (resource === 'catalogue' && body.kind === 'sizes' && Array.isArray(body.data)) {
+        for (const sz of body.data as MasterSize[]) {
+          await saveDocDirectToFirestore('sizes', sz.id, sz as unknown as Record<string, unknown>);
         }
-      } catch (fsErr) {
-        console.warn('Client Firestore mirror warning:', fsErr);
+      } else if (resource === 'journal') {
+        const post = (body.data ?? body) as JournalPostRecord;
+        if (post?.id) {
+          await saveDocDirectToFirestore('journal', post.id, post as unknown as Record<string, unknown>);
+        }
+      } else if (resource === 'workshops' && body.kind === 'event' && body.data) {
+        const ev = body.data as WorkshopEventRecord;
+        await saveDocDirectToFirestore('workshopEvents', ev.id, ev as unknown as Record<string, unknown>);
+      } else if (resource === 'workshops' && body.kind === 'config' && body.data) {
+        await saveDocDirectToFirestore('workshops', 'config', body.data as Record<string, unknown>);
+      } else if (resource === 'workshops' && body.kind === 'city' && body.data) {
+        const city = body.data as CityRecord;
+        await saveDocDirectToFirestore('cities', city.id, city as unknown as Record<string, unknown>);
+      } else if (resource === 'enquiries' && body.id && body.status) {
+        await updateEnquiryDirectToFirestore(String(body.id), {
+          status: body.status as EnquiryRecord['status'],
+        });
+      } else if (resource === 'workshop-registrations' && body.id && body.status) {
+        await updateWorkshopRegistrationDirectToFirestore(String(body.id), {
+          status: body.status as WorkshopRegistrationStatus,
+        });
+      } else if (resource === 'contact-messages' && body.id && body.status) {
+        await updateContactMessageDirectToFirestore(
+          String(body.id),
+          body.status as ContactMessageStatus
+        );
+      } else if (resource === 'orders' && json.order) {
+        await saveDocDirectToFirestore(
+          'orders',
+          json.order.id,
+          json.order as unknown as Record<string, unknown>
+        );
+        if (json.order.enquiryId) {
+          await updateEnquiryDirectToFirestore(json.order.enquiryId, {
+            status: 'converted_to_order',
+            linkedOrderRef: json.order.orderRef,
+          });
+        }
+        if (json.order.workshopRegistrationId) {
+          await updateWorkshopRegistrationDirectToFirestore(json.order.workshopRegistrationId, {
+            status: 'confirmed',
+            linkedOrderRef: json.order.orderRef,
+          });
+        }
+      } else if (resource === 'payments-approve') {
+        const resultPayload = (json as { result?: { order?: OrderRecord; payment?: PaymentRecord } }).result;
+        if (resultPayload?.order && resultPayload?.payment) {
+          await updateOrderDirectToFirestore(resultPayload.order.id, resultPayload.order);
+          await savePaymentDirectToFirestore(resultPayload.order.id, resultPayload.payment);
+        }
+      } else if (resource === 'roles' && body.uid) {
+        await updateUserAdminDirectToFirestore(String(body.uid), Boolean(body.isAdmin));
+      } else if (resource === 'seed' && data) {
+        await saveDocDirectToFirestore('siteSettings', 'home', data.siteSettings as unknown as Record<string, unknown>);
+        for (const g of data.catalogue.groups) await saveDocDirectToFirestore('groups', g.id, g as unknown as Record<string, unknown>);
+        for (const t of data.catalogue.themes) await saveDocDirectToFirestore('themes', t.id, t as unknown as Record<string, unknown>);
+        for (const s of data.catalogue.subtypes || []) await saveDocDirectToFirestore('subtypes', s.id, s as unknown as Record<string, unknown>);
+        for (const a of data.catalogue.artworks) await saveDocDirectToFirestore('artworks', a.id, a as unknown as Record<string, unknown>);
+        await saveDocDirectToFirestore('integrations', 'seedState', { seededAt: new Date().toISOString() }, true);
       }
     }
 
@@ -980,7 +1042,7 @@ export function AdminWorkspace() {
     if (!data || savingSettings) return;
     setSavingSettings(true);
     setError(null);
-    setData({ ...data, siteSettings: nextSettings });
+    setData((prev) => (prev ? { ...prev, siteSettings: nextSettings } : prev));
     try {
       await postAdmin('settings', { data: nextSettings });
       setSettingsDirty(false);
@@ -1348,13 +1410,52 @@ export function AdminWorkspace() {
             </div>
           )}
           {toast && (
-            <div role="status" className="border-l-4 border-[#1F6E4A] bg-[var(--rca-card)] px-4 py-3 text-xs text-[var(--rca-success)] shadow-sm">
-              {toast}
+            <div
+              role="status"
+              aria-live="polite"
+              className="fixed bottom-6 right-6 z-[80] max-w-sm w-[calc(100vw-3rem)] rounded-2xl border border-emerald-500/50 bg-[var(--rca-card)] px-4 py-3.5 shadow-2xl flex items-start gap-3"
+            >
+              <div className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-emerald-500/15 text-[var(--rca-success)]">
+                <CheckCircle2 className="h-4 w-4" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <p className="font-ui text-[10px] uppercase tracking-[0.16em] text-[var(--rca-success)] font-semibold">
+                  Saved
+                </p>
+                <p className="text-xs text-[var(--rca-ink)] mt-0.5 leading-snug">{toast}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setToast(null)}
+                aria-label="Dismiss saved notification"
+                className="text-[var(--rca-ink-muted)] hover:text-[var(--rca-ink)] p-0.5"
+              >
+                <X className="h-4 w-4" />
+              </button>
             </div>
           )}
           {error && (
-            <div role="alert" className="border-l-4 border-[#9E2A2B] bg-[var(--rca-card)] px-4 py-3 text-xs text-[var(--rca-danger)] shadow-sm">
-              {error}
+            <div
+              role="alert"
+              className="fixed bottom-6 left-6 z-[80] max-w-md w-[calc(100vw-3rem)] rounded-2xl border border-red-500/50 bg-[var(--rca-card)] px-4 py-3.5 shadow-2xl flex items-start gap-3"
+            >
+              <div className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-red-500/15 text-[var(--rca-danger)]">
+                <AlertTriangle className="h-4 w-4" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <p className="font-ui text-[10px] uppercase tracking-[0.16em] text-[var(--rca-danger)] font-semibold">
+                  Error
+                </p>
+                <p className="text-xs text-[var(--rca-ink)] mt-0.5 leading-snug">{error}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setError(null)}
+                aria-label="Dismiss error"
+                className="text-[var(--rca-ink-muted)] hover:text-[var(--rca-ink)] p-0.5"
+              >
+                <X className="h-4 w-4" />
+              </button>
             </div>
           )}
 
@@ -3174,15 +3275,16 @@ export function AdminWorkspace() {
                       </div>
                       <button
                         type="button"
+                        disabled={savingSettings}
                         onClick={() =>
                           handleSaveSettings(
                             data.siteSettings,
                             'Site settings saved.'
                           )
                         }
-                        className="rca-btn-primary px-6 py-2.5 text-xs"
+                        className="rca-btn-primary px-6 py-2.5 text-xs disabled:opacity-60"
                       >
-                        Save Site Settings
+                        {savingSettings ? 'Saving...' : 'Save Site Settings'}
                       </button>
                     </div>
 
@@ -3569,12 +3671,13 @@ export function AdminWorkspace() {
                       </h2>
                       <button
                         type="button"
+                        disabled={savingSettings}
                         onClick={() =>
                           handleSaveSettings(data.siteSettings, 'Hero settings saved.')
                         }
-                        className="rca-btn-primary px-6 py-2.5 text-xs"
+                        className="rca-btn-primary px-6 py-2.5 text-xs disabled:opacity-60"
                       >
-                        Save Hero Settings
+                        {savingSettings ? 'Saving...' : 'Save Hero Settings'}
                       </button>
                     </div>
 

@@ -91,6 +91,7 @@ export function AdminWorkshopsSection({
   setError,
 }: AdminWorkshopsSectionProps) {
   const [savingConfig, setSavingConfig] = useState(false);
+  const [savingEvent, setSavingEvent] = useState(false);
 
   // Add Private Theme input
   const [newThemeName, setNewThemeName] = useState('');
@@ -173,10 +174,12 @@ export function AdminWorkshopsSection({
   };
 
   const handleSaveEventForm = async () => {
+    if (savingEvent) return;
     if (!evForm.title?.trim() || !evForm.date?.trim()) {
       setError('Workshop Title and Date are required.');
       return;
     }
+    setSavingEvent(true);
     try {
       const payload: WorkshopEventRecord = {
         id: editingEventId || `ws_${Date.now()}`,
@@ -199,6 +202,8 @@ export function AdminWorkshopsSection({
       resetEventForm();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to save workshop event');
+    } finally {
+      setSavingEvent(false);
     }
   };
 
@@ -706,7 +711,14 @@ export function AdminWorkshopsSection({
             >
               <button
                 type="button"
-                onClick={() => onSaveCity({ ...c, active: !c.active })}
+                onClick={async () => {
+                  try {
+                    await onSaveCity({ ...c, active: !c.active });
+                    notify(`Updated city "${c.name}".`);
+                  } catch (err) {
+                    setError(err instanceof Error ? err.message : 'Unable to update city');
+                  }
+                }}
                 className={c.active ? 'font-medium text-[var(--rca-ink)]' : 'line-through text-[var(--rca-ink-muted)]'}
                 title="Toggle active city"
               >
@@ -715,7 +727,14 @@ export function AdminWorkshopsSection({
               </button>
               <button
                 type="button"
-                onClick={() => onDeleteCity(c.id)}
+                onClick={async () => {
+                  try {
+                    await onDeleteCity(c.id);
+                    notify(`Deleted city "${c.name}".`);
+                  } catch (err) {
+                    setError(err instanceof Error ? err.message : 'Unable to delete city');
+                  }
+                }}
                 className="text-[var(--rca-danger)] hover:opacity-75"
                 aria-label={`Delete city ${c.name}`}
               >
@@ -741,16 +760,21 @@ export function AdminWorkshopsSection({
             type="button"
             onClick={async () => {
               if (!newCityName.trim()) return;
-              const slug = newCityName.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-');
-              await onSaveCity({
-                id: `city-${slug}-${Date.now()}`,
-                name: newCityName.trim(),
-                state: newCityState.trim() || 'India',
-                active: true,
-              });
-              setNewCityName('');
-              setNewCityState('');
-              notify(`Added city "${newCityName.trim()}".`);
+              const cityLabel = newCityName.trim();
+              const slug = cityLabel.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+              try {
+                await onSaveCity({
+                  id: `city-${slug}-${Date.now()}`,
+                  name: cityLabel,
+                  state: newCityState.trim() || 'India',
+                  active: true,
+                });
+                setNewCityName('');
+                setNewCityState('');
+                notify(`Added city "${cityLabel}".`);
+              } catch (err) {
+                setError(err instanceof Error ? err.message : 'Unable to add city');
+              }
             }}
             className="rca-btn-secondary rounded-xl px-4 py-1.5 text-xs"
           >
@@ -943,10 +967,15 @@ export function AdminWorkshopsSection({
             <div className="sm:col-span-3 flex justify-end gap-2">
               <button
                 type="button"
+                disabled={savingEvent}
                 onClick={handleSaveEventForm}
-                className="rca-btn-primary rounded-xl px-5 py-2 text-xs"
+                className="rca-btn-primary rounded-xl px-5 py-2 text-xs disabled:opacity-60"
               >
-                {editingEventId ? 'Update Workshop Event' : 'Create Workshop Event'}
+                {savingEvent
+                  ? 'Saving...'
+                  : editingEventId
+                  ? 'Update Workshop Event'
+                  : 'Create Workshop Event'}
               </button>
             </div>
           </div>
@@ -985,8 +1014,12 @@ export function AdminWorkshopsSection({
                   <select
                     value={ev.status}
                     onChange={async (e) => {
-                      await onSaveEvent({ ...ev, status: e.target.value as EntityStatus });
-                      notify(`Updated ${ev.title} status`);
+                      try {
+                        await onSaveEvent({ ...ev, status: e.target.value as EntityStatus });
+                        notify(`Updated ${ev.title} status`);
+                      } catch (err) {
+                        setError(err instanceof Error ? err.message : 'Unable to update workshop status');
+                      }
                     }}
                     className="rounded-lg border border-[var(--rca-border-strong)] px-2.5 py-1.5"
                   >
@@ -999,8 +1032,12 @@ export function AdminWorkshopsSection({
                   <button
                     type="button"
                     onClick={async () => {
-                      await onDeleteEvent(ev.id);
-                      notify(`Deleted workshop "${ev.title}".`);
+                      try {
+                        await onDeleteEvent(ev.id);
+                        notify(`Deleted workshop "${ev.title}".`);
+                      } catch (err) {
+                        setError(err instanceof Error ? err.message : 'Unable to delete workshop');
+                      }
                     }}
                     className="rounded-lg border border-red-200 p-1.5 text-[var(--rca-danger)]"
                     aria-label={`Delete ${ev.title}`}

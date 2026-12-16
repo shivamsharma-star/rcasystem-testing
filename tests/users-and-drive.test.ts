@@ -6,11 +6,24 @@ import {
   createContactMessage,
   createEnquiry,
   createWorkshopRegistration,
+  deleteArtwork,
+  getAllCatalogueData,
+  getJournalPosts,
+  getSiteSettings,
   getUserProfile,
+  getWorkshopsData,
   listContactMessages,
   listEnquiries,
   listEnquiriesForUser,
   listWorkshopRegistrations,
+  saveArtwork,
+  saveGroup,
+  saveJournalPost,
+  saveSiteSettings,
+  saveSizes,
+  saveTheme,
+  saveWorkshopConfig,
+  seedAllDataToFirestore,
   updateContactMessageStatus,
   updateUserAdminAccess,
   updateUserSelfProfile,
@@ -144,6 +157,60 @@ test('catalogue enquiries, workshop registrations, and contact messages stay cle
 
     assert.equal((await listWorkshopRegistrations())[0].status, 'confirmed');
     assert.equal((await listContactMessages())[0].status, 'replied');
+  } finally {
+    if (fs.existsSync(LOCAL_STORE)) fs.unlinkSync(LOCAL_STORE);
+  }
+});
+
+test('catalogue, site settings, journal, and workshops edits persist and are not overwritten by seed', async () => {
+  if (fs.existsSync(LOCAL_STORE)) fs.unlinkSync(LOCAL_STORE);
+
+  try {
+    const initialCat = await getAllCatalogueData(true);
+    const firstArt = structuredClone(initialCat.artworks[0]);
+    firstArt.name = 'Updated Lotus Sanctuary';
+    firstArt.shortDescription = 'Edited description that must persist';
+    await saveArtwork(firstArt);
+
+    const firstGroup = structuredClone(initialCat.groups[0]);
+    firstGroup.name = 'Edited Artworks Group';
+    await saveGroup(firstGroup);
+
+    const firstTheme = structuredClone(initialCat.themes[0]);
+    firstTheme.name = 'Edited Series Name';
+    await saveTheme(firstTheme);
+
+    const updatedSizes = structuredClone(initialCat.sizes);
+    updatedSizes[0].dimensionsInches = '18 x 24 in';
+    await saveSizes(updatedSizes);
+
+    const settings = await getSiteSettings();
+    await saveSiteSettings({ ...settings, brandName: 'RCA Edited Studio' });
+
+    const posts = await getJournalPosts(true);
+    const firstPost = structuredClone(posts[0]);
+    firstPost.title = 'Edited Journal Essay';
+    await saveJournalPost(firstPost);
+
+    const workshops = await getWorkshopsData(true);
+    await saveWorkshopConfig({ ...workshops.config, pageTitle: 'Edited Workshops Title' });
+
+    // Re-running default seed must NOT overwrite edited records
+    await seedAllDataToFirestore({ onlyMissing: true });
+
+    const reloadedCat = await getAllCatalogueData(true);
+    assert.equal(reloadedCat.artworks.find((a) => a.id === firstArt.id)?.name, 'Updated Lotus Sanctuary');
+    assert.equal(reloadedCat.groups.find((g) => g.id === firstGroup.id)?.name, 'Edited Artworks Group');
+    assert.equal(reloadedCat.themes.find((t) => t.id === firstTheme.id)?.name, 'Edited Series Name');
+    assert.equal(reloadedCat.sizes[0].dimensionsInches, '18 x 24 in');
+    assert.equal((await getSiteSettings()).brandName, 'RCA Edited Studio');
+    assert.equal((await getJournalPosts(true)).find((p) => p.id === firstPost.id)?.title, 'Edited Journal Essay');
+    assert.equal((await getWorkshopsData(true)).config.pageTitle, 'Edited Workshops Title');
+
+    // Deletion persists
+    await deleteArtwork(firstArt.id);
+    const afterDelete = await getAllCatalogueData(true);
+    assert.equal(afterDelete.artworks.some((a) => a.id === firstArt.id), false);
   } finally {
     if (fs.existsSync(LOCAL_STORE)) fs.unlinkSync(LOCAL_STORE);
   }

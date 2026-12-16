@@ -139,6 +139,22 @@ function applyWorkshopAutoArchive(events: WorkshopEventRecord[]): WorkshopEventR
   });
 }
 
+function stripUndefinedDeep<T>(value: T): T {
+  if (Array.isArray(value)) {
+    return value.map((item) => stripUndefinedDeep(item)) as unknown as T;
+  }
+  if (value && typeof value === 'object' && Object.getPrototypeOf(value) === Object.prototype) {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value)) {
+      if (v !== undefined) {
+        out[k] = stripUndefinedDeep(v);
+      }
+    }
+    return out as T;
+  }
+  return value;
+}
+
 let firestoreSeedPromise: Promise<void> | null = null;
 
 async function ensureFirestoreSeeded(): Promise<void> {
@@ -148,12 +164,36 @@ async function ensureFirestoreSeeded(): Promise<void> {
 
   firestoreSeedPromise = (async () => {
     try {
-      const settingsSnap = await db.collection('siteSettings').doc('home').get();
-      if (!settingsSnap.exists) {
-        await seedAllDataToFirestore();
+      const seedMetaRef = db.collection('integrations').doc('seedState');
+      const [seedMetaSnap, settingsSnap, groupsSnap, subtypesSnap] = await Promise.all([
+        seedMetaRef.get(),
+        db.collection('siteSettings').doc('home').get(),
+        db.collection('groups').limit(1).get(),
+        db.collection('subtypes').limit(1).get(),
+      ]);
+
+      const meta = (seedMetaSnap.exists ? seedMetaSnap.data() : {}) as {
+        seededAt?: string;
+        subtypesSeededAt?: string;
+      };
+
+      if (!meta.seededAt && (!settingsSnap.exists || groupsSnap.empty)) {
+        await seedAllDataToFirestore({ onlyMissing: true });
+      } else if (!meta.subtypesSeededAt && subtypesSnap.empty) {
+        const batch = db.batch();
+        for (const sub of SEED_SUBTYPES) {
+          batch.set(db.collection('subtypes').doc(sub.id), stripUndefinedDeep(sub));
+        }
+        batch.set(
+          seedMetaRef,
+          { subtypesSeededAt: new Date().toISOString() },
+          { merge: true }
+        );
+        await batch.commit();
       }
     } catch {
-      // Ignore auto-seed error if credentials lack permission
+      // Allow retry on next request if a transient Firestore error occurred
+      firestoreSeedPromise = null;
     }
   })();
 
@@ -208,14 +248,17 @@ function mergeById<T extends { id: string }>(base: T[], incoming: T[] | null): T
 export async function getAllCatalogueData(includeNonPublic = false) {
   const db = getAdminDb();
   if (!db) {
+    const localHasFile = fs.existsSync(LOCAL_STORE_PATH);
     const store = readLocalStore();
-    const [restGroups, restThemes, restArtworks, restCustomCats, restSubtypes] = await Promise.all([
-      fetchPublicCollectionFromRest<GroupRecord>('groups'),
-      fetchPublicCollectionFromRest<ThemeRecord>('themes'),
-      fetchPublicCollectionFromRest<ArtworkRecord>('artworks'),
-      fetchPublicCollectionFromRest<CustomCategoryRecord>('customCategories'),
-      fetchPublicCollectionFromRest<SubtypeRecord>('subtypes'),
-    ]);
+    const [restGroups, restThemes, restArtworks, restCustomCats, restSubtypes] = localHasFile
+      ? [null, null, null, null, null]
+      : await Promise.all([
+          fetchPublicCollectionFromRest<GroupRecord>('groups'),
+          fetchPublicCollectionFromRest<ThemeRecord>('themes'),
+          fetchPublicCollectionFromRest<ArtworkRecord>('artworks'),
+          fetchPublicCollectionFromRest<CustomCategoryRecord>('customCategories'),
+          fetchPublicCollectionFromRest<SubtypeRecord>('subtypes'),
+        ]);
 
     const mergedGroups = mergeById(store.groups, restGroups);
     const mergedThemes = mergeById(store.themes, restThemes);
@@ -252,56 +295,42 @@ export async function getAllCatalogueData(includeNonPublic = false) {
   await ensureFirestoreSeeded();
 
   const [gSnap, tSnap, aSnap, sSnap, cSnap, subSnap] = await Promise.all([
-    db.collection('groups').orderBy('order').get(),
-    db.collection('themes').orderBy('order').get(),
-    db.collection('artworks').orderBy('featuredOrder').get(),
-    db.collection('sizes').orderBy('slotIndex').get(),
-    db.collection('customCategories').orderBy('order').get(),
-    db.collection('subtypes').orderBy('order').get(),
+    db.collection('groups').get(),
+    db.collection('themes').get(),
+    db.collection('artworks').get(),
+    db.collection('sizes').get(),
+    db.collection('customCategories').get(),
+    db.collection('subtypes').get(),
   ]);
-
-  if (gSnap.empty) {
-    // Firestore configured but not yet seeded — serve canonical seed gracefully
-    const fallback = createInitialStore();
-    return {
-      groups: includeNonPublic
-        ? fallback.groups
-        : fallback.groups.filter((g) => g.status === 'live' || g.status === 'coming_soon'),
-      themes: includeNonPublic
-        ? fallback.themes
-        : fallback.themes.filter((t) => t.status === 'live' || t.status === 'coming_soon'),
-      artworks: includeNonPublic
-        ? fallback.artworks
-        : fallback.artworks.filter((a) => a.status === 'live' || a.status === 'coming_soon'),
-      sizes: fallback.sizes,
-      customCategories: includeNonPublic
-        ? fallback.customCategories
-        : fallback.customCategories.filter((c) => c.status === 'live' || c.status === 'coming_soon'),
-      subtypes: includeNonPublic
-        ? fallback.subtypes
-        : fallback.subtypes.filter((s) => s.status === 'live' || s.status === 'coming_soon'),
-    };
-  }
 
   const filterStatus = <T extends { status: string }>(arr: T[]) =>
     includeNonPublic ? arr : arr.filter((x) => x.status === 'live' || x.status === 'coming_soon');
 
+  const groups = gSnap.docs
+    .map((d) => d.data() as GroupRecord)
+    .sort((a, b) => (a.order ?? 999) - (b.order ?? 999));
+  const themes = tSnap.docs
+    .map((d) => d.data() as ThemeRecord)
+    .sort((a, b) => (a.order ?? 999) - (b.order ?? 999));
   // Variants are embedded canonically inside each artwork doc (no duplicate subcollection)
-  const artworks = aSnap.docs.map((d) => d.data() as ArtworkRecord);
-
-  const customCategories = cSnap.empty
-    ? SEED_CUSTOM_CATEGORIES
-    : cSnap.docs.map((d) => d.data() as CustomCategoryRecord);
-
-  const subtypes = subSnap.empty
-    ? SEED_SUBTYPES
-    : subSnap.docs.map((d) => d.data() as SubtypeRecord);
+  const artworks = aSnap.docs
+    .map((d) => d.data() as ArtworkRecord)
+    .sort((a, b) => (a.featuredOrder ?? 999) - (b.featuredOrder ?? 999));
+  const sizes = (sSnap.empty ? SEED_SIZES : sSnap.docs.map((d) => d.data() as MasterSize)).sort(
+    (a, b) => (a.slotIndex ?? 999) - (b.slotIndex ?? 999)
+  );
+  const customCategories = cSnap.docs
+    .map((d) => d.data() as CustomCategoryRecord)
+    .sort((a, b) => (a.order ?? 999) - (b.order ?? 999));
+  const subtypes = subSnap.docs
+    .map((d) => d.data() as SubtypeRecord)
+    .sort((a, b) => (a.order ?? 999) - (b.order ?? 999));
 
   return {
-    groups: filterStatus(gSnap.docs.map((d) => d.data() as GroupRecord)),
-    themes: filterStatus(tSnap.docs.map((d) => d.data() as ThemeRecord)),
+    groups: filterStatus(groups),
+    themes: filterStatus(themes),
     artworks: filterStatus(artworks),
-    sizes: sSnap.empty ? SEED_SIZES : sSnap.docs.map((d) => d.data() as MasterSize),
+    sizes,
     customCategories: filterStatus(customCategories),
     subtypes: filterStatus(subtypes),
   };
@@ -362,8 +391,12 @@ async function fetchPublicSiteSettingsFromRest(): Promise<Partial<SiteSettingsHo
 export async function getSiteSettings(): Promise<SiteSettingsHome> {
   const db = getAdminDb();
   if (!db) {
-    const restSettings = await fetchPublicSiteSettingsFromRest();
+    const localHasFile = fs.existsSync(LOCAL_STORE_PATH);
     const localSettings = readLocalStore().siteSettings;
+    if (localHasFile) {
+      return { ...SEED_SITE_SETTINGS, ...localSettings };
+    }
+    const restSettings = await fetchPublicSiteSettingsFromRest();
     return { ...SEED_SITE_SETTINGS, ...localSettings, ...(restSettings || {}) };
   }
   await ensureFirestoreSeeded();
@@ -375,7 +408,24 @@ export async function getSiteSettings(): Promise<SiteSettingsHome> {
 export async function getWorkshopsData(includeDraft = false) {
   const db = getAdminDb();
   if (!db) {
+    const localHasFile = fs.existsSync(LOCAL_STORE_PATH);
     const store = readLocalStore();
+    if (localHasFile) {
+      const config: WorkshopConfig = {
+        ...SEED_WORKSHOP_CONFIG,
+        ...store.workshopConfig,
+      };
+      const events = applyWorkshopAutoArchive(store.workshopEvents).sort((a, b) =>
+        a.date.localeCompare(b.date)
+      );
+      return {
+        config,
+        cities: includeDraft ? store.cities : store.cities.filter((c) => c.active),
+        events: includeDraft
+          ? events
+          : events.filter((e) => e.status === 'live' || e.status === 'archived'),
+      };
+    }
     const [restCfg, restCities, restEvents] = await Promise.all([
       fetchPublicDocFromRest<WorkshopConfig>('workshops', 'config'),
       fetchPublicCollectionFromRest<CityRecord>('cities'),
@@ -399,6 +449,8 @@ export async function getWorkshopsData(includeDraft = false) {
     };
   }
 
+  await ensureFirestoreSeeded();
+
   const [cfgSnap, citySnap, evSnap] = await Promise.all([
     db.collection('workshops').doc('config').get(),
     db.collection('cities').get(),
@@ -408,11 +460,9 @@ export async function getWorkshopsData(includeDraft = false) {
   const config: WorkshopConfig = cfgSnap.exists
     ? { ...SEED_WORKSHOP_CONFIG, ...(cfgSnap.data() as Partial<WorkshopConfig>) }
     : SEED_WORKSHOP_CONFIG;
-  const allCities = citySnap.empty ? SEED_CITIES : citySnap.docs.map((d) => d.data() as CityRecord);
+  const allCities = citySnap.docs.map((d) => d.data() as CityRecord);
   const cities = includeDraft ? allCities : allCities.filter((c) => c.active);
-  const rawEvents = evSnap.empty
-    ? SEED_WORKSHOP_EVENTS
-    : evSnap.docs.map((d) => d.data() as WorkshopEventRecord);
+  const rawEvents = evSnap.docs.map((d) => d.data() as WorkshopEventRecord);
   const events = applyWorkshopAutoArchive(rawEvents).sort((a, b) => a.date.localeCompare(b.date));
 
   return {
@@ -427,15 +477,17 @@ export async function getWorkshopsData(includeDraft = false) {
 export async function getJournalPosts(includeNonLive = false): Promise<JournalPostRecord[]> {
   const db = getAdminDb();
   if (!db) {
+    const localHasFile = fs.existsSync(LOCAL_STORE_PATH);
     const localPosts = readLocalStore().journal;
-    const restPosts = await fetchPublicCollectionFromRest<JournalPostRecord>('journal');
-    const posts = mergeById(localPosts, restPosts);
+    const posts = localHasFile
+      ? localPosts
+      : mergeById(localPosts, await fetchPublicCollectionFromRest<JournalPostRecord>('journal'));
     const filtered = includeNonLive ? posts : posts.filter((p) => p.status === 'live');
     return [...filtered].sort((a, b) => b.publishedAt.localeCompare(a.publishedAt));
   }
   await ensureFirestoreSeeded();
   const snap = await db.collection('journal').get();
-  const posts = snap.empty ? SEED_JOURNAL : snap.docs.map((d) => d.data() as JournalPostRecord);
+  const posts = snap.docs.map((d) => d.data() as JournalPostRecord);
   const filtered = includeNonLive ? posts : posts.filter((p) => p.status === 'live');
   return [...filtered].sort((a, b) => b.publishedAt.localeCompare(a.publishedAt));
 }
@@ -1217,29 +1269,31 @@ export async function markPaymentAndRecomputeOrder(params: {
 // ============================================================================
 
 export async function saveArtwork(artwork: ArtworkRecord): Promise<void> {
+  const clean = stripUndefinedDeep(artwork);
   const db = getAdminDb();
   if (!db) {
     const store = readLocalStore();
-    const idx = store.artworks.findIndex((a) => a.id === artwork.id);
-    if (idx >= 0) store.artworks[idx] = artwork;
-    else store.artworks.push(artwork);
+    const idx = store.artworks.findIndex((a) => a.id === clean.id);
+    if (idx >= 0) store.artworks[idx] = clean;
+    else store.artworks.push(clean);
     writeLocalStore(store);
     return;
   }
-  await db.collection('artworks').doc(artwork.id).set(artwork);
+  await db.collection('artworks').doc(clean.id).set(clean);
 }
 
 export async function saveGroup(group: GroupRecord): Promise<void> {
+  const clean = stripUndefinedDeep(group);
   const db = getAdminDb();
   if (!db) {
     const store = readLocalStore();
-    const idx = store.groups.findIndex((g) => g.id === group.id);
-    if (idx >= 0) store.groups[idx] = group;
-    else store.groups.push(group);
+    const idx = store.groups.findIndex((g) => g.id === clean.id);
+    if (idx >= 0) store.groups[idx] = clean;
+    else store.groups.push(clean);
     writeLocalStore(store);
     return;
   }
-  await db.collection('groups').doc(group.id).set(group);
+  await db.collection('groups').doc(clean.id).set(clean);
 }
 
 export async function deleteGroup(id: string): Promise<void> {
@@ -1254,16 +1308,17 @@ export async function deleteGroup(id: string): Promise<void> {
 }
 
 export async function saveCustomCategory(cat: CustomCategoryRecord): Promise<void> {
+  const clean = stripUndefinedDeep(cat);
   const db = getAdminDb();
   if (!db) {
     const store = readLocalStore();
-    const idx = store.customCategories.findIndex((c) => c.id === cat.id);
-    if (idx >= 0) store.customCategories[idx] = cat;
-    else store.customCategories.push(cat);
+    const idx = store.customCategories.findIndex((c) => c.id === clean.id);
+    if (idx >= 0) store.customCategories[idx] = clean;
+    else store.customCategories.push(clean);
     writeLocalStore(store);
     return;
   }
-  await db.collection('customCategories').doc(cat.id).set(cat);
+  await db.collection('customCategories').doc(clean.id).set(clean);
 }
 
 export async function deleteCustomCategory(id: string): Promise<void> {
@@ -1278,30 +1333,32 @@ export async function deleteCustomCategory(id: string): Promise<void> {
 }
 
 export async function saveTheme(theme: ThemeRecord): Promise<void> {
+  const clean = stripUndefinedDeep(theme);
   const db = getAdminDb();
   if (!db) {
     const store = readLocalStore();
-    const idx = store.themes.findIndex((t) => t.id === theme.id);
-    if (idx >= 0) store.themes[idx] = theme;
-    else store.themes.push(theme);
+    const idx = store.themes.findIndex((t) => t.id === clean.id);
+    if (idx >= 0) store.themes[idx] = clean;
+    else store.themes.push(clean);
     writeLocalStore(store);
     return;
   }
-  await db.collection('themes').doc(theme.id).set(theme);
+  await db.collection('themes').doc(clean.id).set(clean);
 }
 
 export async function saveSubtype(subtype: SubtypeRecord): Promise<void> {
+  const clean = stripUndefinedDeep(subtype);
   const db = getAdminDb();
   if (!db) {
     const store = readLocalStore();
     if (!Array.isArray(store.subtypes)) store.subtypes = [];
-    const idx = store.subtypes.findIndex((s) => s.id === subtype.id);
-    if (idx >= 0) store.subtypes[idx] = subtype;
-    else store.subtypes.push(subtype);
+    const idx = store.subtypes.findIndex((s) => s.id === clean.id);
+    if (idx >= 0) store.subtypes[idx] = clean;
+    else store.subtypes.push(clean);
     writeLocalStore(store);
     return;
   }
-  await db.collection('subtypes').doc(subtype.id).set(subtype);
+  await db.collection('subtypes').doc(clean.id).set(clean);
 }
 
 export async function deleteSubtype(id: string): Promise<void> {
@@ -1316,66 +1373,71 @@ export async function deleteSubtype(id: string): Promise<void> {
 }
 
 export async function saveSizes(sizes: MasterSize[]): Promise<void> {
+  const clean = stripUndefinedDeep(sizes);
   const db = getAdminDb();
   if (!db) {
     const store = readLocalStore();
-    store.sizes = sizes;
+    store.sizes = clean;
     writeLocalStore(store);
     return;
   }
   const batch = db.batch();
-  for (const s of sizes) {
+  for (const s of clean) {
     batch.set(db.collection('sizes').doc(s.id), s);
   }
   await batch.commit();
 }
 
 export async function saveSiteSettings(settings: SiteSettingsHome): Promise<void> {
+  const clean = stripUndefinedDeep(settings);
   const db = getAdminDb();
   if (!db) {
     const store = readLocalStore();
-    store.siteSettings = settings;
+    store.siteSettings = clean;
     writeLocalStore(store);
     return;
   }
-  await db.collection('siteSettings').doc('home').set(settings);
+  await db.collection('siteSettings').doc('home').set(clean);
 }
 
 export async function saveWorkshopEvent(ev: WorkshopEventRecord): Promise<void> {
+  const clean = stripUndefinedDeep(ev);
   const db = getAdminDb();
   if (!db) {
     const store = readLocalStore();
-    const idx = store.workshopEvents.findIndex((e) => e.id === ev.id);
-    if (idx >= 0) store.workshopEvents[idx] = ev;
-    else store.workshopEvents.push(ev);
+    const idx = store.workshopEvents.findIndex((e) => e.id === clean.id);
+    if (idx >= 0) store.workshopEvents[idx] = clean;
+    else store.workshopEvents.push(clean);
     writeLocalStore(store);
     return;
   }
-  await db.collection('workshopEvents').doc(ev.id).set(ev);
+  await db.collection('workshopEvents').doc(clean.id).set(clean);
 }
 
 export async function saveWorkshopConfig(config: WorkshopConfig): Promise<void> {
+  const clean = stripUndefinedDeep(config);
   const db = getAdminDb();
   if (!db) {
     const store = readLocalStore();
-    store.workshopConfig = config;
+    store.workshopConfig = clean;
     writeLocalStore(store);
     return;
   }
-  await db.collection('workshops').doc('config').set(config);
+  await db.collection('workshops').doc('config').set(clean);
 }
 
 export async function saveCity(city: CityRecord): Promise<void> {
+  const clean = stripUndefinedDeep(city);
   const db = getAdminDb();
   if (!db) {
     const store = readLocalStore();
-    const idx = store.cities.findIndex((c) => c.id === city.id);
-    if (idx >= 0) store.cities[idx] = city;
-    else store.cities.push(city);
+    const idx = store.cities.findIndex((c) => c.id === clean.id);
+    if (idx >= 0) store.cities[idx] = clean;
+    else store.cities.push(clean);
     writeLocalStore(store);
     return;
   }
-  await db.collection('cities').doc(city.id).set(city);
+  await db.collection('cities').doc(clean.id).set(clean);
 }
 
 export async function deleteCity(id: string): Promise<void> {
@@ -1390,16 +1452,17 @@ export async function deleteCity(id: string): Promise<void> {
 }
 
 export async function saveJournalPost(post: JournalPostRecord): Promise<void> {
+  const clean = stripUndefinedDeep(post);
   const db = getAdminDb();
   if (!db) {
     const store = readLocalStore();
-    const idx = store.journal.findIndex((j) => j.id === post.id);
-    if (idx >= 0) store.journal[idx] = post;
-    else store.journal.push(post);
+    const idx = store.journal.findIndex((j) => j.id === clean.id);
+    if (idx >= 0) store.journal[idx] = clean;
+    else store.journal.push(clean);
     writeLocalStore(store);
     return;
   }
-  await db.collection('journal').doc(post.id).set(post);
+  await db.collection('journal').doc(clean.id).set(clean);
 }
 
 export async function deleteArtwork(id: string): Promise<void> {
@@ -1699,12 +1762,29 @@ export async function deleteMediaAsset(id: string): Promise<void> {
   await db.collection('mediaAssets').doc(id).delete();
 }
 
-export async function seedAllDataToFirestore(): Promise<{
+export async function seedAllDataToFirestore(options?: {
+  onlyMissing?: boolean;
+}): Promise<{
   seeded: boolean;
   counts: Record<string, number>;
 }> {
+  const onlyMissing = options?.onlyMissing ?? true;
   const db = getAdminDb();
   if (!db) {
+    if (onlyMissing && fs.existsSync(LOCAL_STORE_PATH)) {
+      const existing = readLocalStore();
+      return {
+        seeded: true,
+        counts: {
+          groups: existing.groups.length,
+          themes: existing.themes.length,
+          artworks: existing.artworks.length,
+          sizes: existing.sizes.length,
+          journal: existing.journal.length,
+          workshopEvents: existing.workshopEvents.length,
+        },
+      };
+    }
     const fresh = createInitialStore();
     writeLocalStore(fresh);
     return {
@@ -1720,23 +1800,126 @@ export async function seedAllDataToFirestore(): Promise<{
     };
   }
 
-  // Canonical non-duplicated Firestore seed: variants live inside artworks, no duplicate subcollections
+  // Canonical non-duplicated Firestore seed: variants live inside artworks, no duplicate subcollections.
+  // When onlyMissing is true (default), existing edited documents in Firestore are NEVER overwritten.
+  const [
+    gSnap,
+    tSnap,
+    cSnap,
+    subSnap,
+    aSnap,
+    sSnap,
+    evSnap,
+    citySnap,
+    jSnap,
+    wsCfgSnap,
+    settingsSnap,
+  ] = onlyMissing
+    ? await Promise.all([
+        db.collection('groups').get(),
+        db.collection('themes').get(),
+        db.collection('customCategories').get(),
+        db.collection('subtypes').get(),
+        db.collection('artworks').get(),
+        db.collection('sizes').get(),
+        db.collection('workshopEvents').get(),
+        db.collection('cities').get(),
+        db.collection('journal').get(),
+        db.collection('workshops').doc('config').get(),
+        db.collection('siteSettings').doc('home').get(),
+      ])
+    : [];
+
+  const existingIds = (snap?: FirebaseFirestore.QuerySnapshot) =>
+    new Set(snap ? snap.docs.map((d) => d.id) : []);
+
+  const gIds = existingIds(gSnap);
+  const tIds = existingIds(tSnap);
+  const cIds = existingIds(cSnap);
+  const subIds = existingIds(subSnap);
+  const aIds = existingIds(aSnap);
+  const sIds = existingIds(sSnap);
+  const evIds = existingIds(evSnap);
+  const cityIds = existingIds(citySnap);
+  const jIds = existingIds(jSnap);
+
   const batch = db.batch();
-  for (const g of SEED_GROUPS) batch.set(db.collection('groups').doc(g.id), g, { merge: true });
-  for (const t of SEED_THEMES) batch.set(db.collection('themes').doc(t.id), t, { merge: true });
-  for (const c of SEED_CUSTOM_CATEGORIES)
-    batch.set(db.collection('customCategories').doc(c.id), c, { merge: true });
-  for (const sub of SEED_SUBTYPES)
-    batch.set(db.collection('subtypes').doc(sub.id), sub, { merge: true });
-  for (const a of SEED_ARTWORKS) batch.set(db.collection('artworks').doc(a.id), a, { merge: true });
-  for (const s of SEED_SIZES) batch.set(db.collection('sizes').doc(s.id), s, { merge: true });
-  for (const ev of SEED_WORKSHOP_EVENTS)
-    batch.set(db.collection('workshopEvents').doc(ev.id), ev, { merge: true });
-  for (const post of SEED_JOURNAL)
-    batch.set(db.collection('journal').doc(post.id), post, { merge: true });
-  batch.set(db.collection('workshops').doc('config'), SEED_WORKSHOP_CONFIG, { merge: true });
-  batch.set(db.collection('siteSettings').doc('home'), SEED_SITE_SETTINGS, { merge: true });
-  await batch.commit();
+  let writes = 0;
+
+  for (const g of SEED_GROUPS) {
+    if (!onlyMissing || !gIds.has(g.id)) {
+      batch.set(db.collection('groups').doc(g.id), stripUndefinedDeep(g));
+      writes++;
+    }
+  }
+  for (const t of SEED_THEMES) {
+    if (!onlyMissing || !tIds.has(t.id)) {
+      batch.set(db.collection('themes').doc(t.id), stripUndefinedDeep(t));
+      writes++;
+    }
+  }
+  for (const c of SEED_CUSTOM_CATEGORIES) {
+    if (!onlyMissing || !cIds.has(c.id)) {
+      batch.set(db.collection('customCategories').doc(c.id), stripUndefinedDeep(c));
+      writes++;
+    }
+  }
+  for (const sub of SEED_SUBTYPES) {
+    if (!onlyMissing || !subIds.has(sub.id)) {
+      batch.set(db.collection('subtypes').doc(sub.id), stripUndefinedDeep(sub));
+      writes++;
+    }
+  }
+  for (const a of SEED_ARTWORKS) {
+    if (!onlyMissing || !aIds.has(a.id)) {
+      batch.set(db.collection('artworks').doc(a.id), stripUndefinedDeep(a));
+      writes++;
+    }
+  }
+  for (const s of SEED_SIZES) {
+    if (!onlyMissing || !sIds.has(s.id)) {
+      batch.set(db.collection('sizes').doc(s.id), stripUndefinedDeep(s));
+      writes++;
+    }
+  }
+  for (const ev of SEED_WORKSHOP_EVENTS) {
+    if (!onlyMissing || !evIds.has(ev.id)) {
+      batch.set(db.collection('workshopEvents').doc(ev.id), stripUndefinedDeep(ev));
+      writes++;
+    }
+  }
+  for (const city of SEED_CITIES) {
+    if (!onlyMissing || !cityIds.has(city.id)) {
+      batch.set(db.collection('cities').doc(city.id), stripUndefinedDeep(city));
+      writes++;
+    }
+  }
+  for (const post of SEED_JOURNAL) {
+    if (!onlyMissing || !jIds.has(post.id)) {
+      batch.set(db.collection('journal').doc(post.id), stripUndefinedDeep(post));
+      writes++;
+    }
+  }
+  if (!onlyMissing || !wsCfgSnap?.exists) {
+    batch.set(db.collection('workshops').doc('config'), stripUndefinedDeep(SEED_WORKSHOP_CONFIG));
+    writes++;
+  }
+  if (!onlyMissing || !settingsSnap?.exists) {
+    batch.set(db.collection('siteSettings').doc('home'), stripUndefinedDeep(SEED_SITE_SETTINGS));
+    writes++;
+  }
+
+  const nowIso = new Date().toISOString();
+  batch.set(
+    db.collection('integrations').doc('seedState'),
+    { seededAt: nowIso, subtypesSeededAt: nowIso },
+    { merge: true }
+  );
+  writes++;
+
+  if (writes > 0) {
+    await batch.commit();
+  }
 
   return {
     seeded: true,

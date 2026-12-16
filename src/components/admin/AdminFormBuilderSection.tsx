@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
@@ -84,6 +84,14 @@ export function AdminFormBuilderSection({
     contact: resolveFormFields('contact', siteSettings),
   }));
   const [optionsTextMap, setOptionsTextMap] = useState<Record<string, string>>({});
+
+  useEffect(() => {
+    setDrafts({
+      workshop: resolveFormFields('workshop', siteSettings),
+      enquiry: resolveFormFields('enquiry', siteSettings),
+      contact: resolveFormFields('contact', siteSettings),
+    });
+  }, [siteSettings]);
 
   const currentFields = useMemo(
     () => [...drafts[target]].sort((a, b) => a.order - b.order),

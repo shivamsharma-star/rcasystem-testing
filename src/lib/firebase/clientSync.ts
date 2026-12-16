@@ -213,11 +213,12 @@ export async function fetchUserDashboardFromFirestore(
 export async function saveDocDirectToFirestore(
   collectionName: string,
   docId: string,
-  data: Record<string, unknown>
+  data: Record<string, unknown>,
+  merge = false
 ): Promise<void> {
   const db = getFirebaseDb();
   if (!db) return;
-  await setDoc(doc(db, collectionName, docId), stripUndefinedDeep(data), { merge: true });
+  await setDoc(doc(db, collectionName, docId), stripUndefinedDeep(data), { merge });
 }
 
 export async function deleteDocDirectToFirestore(

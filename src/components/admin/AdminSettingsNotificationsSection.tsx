@@ -162,7 +162,6 @@ export function AdminSettingsNotificationsSection({
         notificationSettings: notif,
       };
       await onSaveSettings(updatedSettings);
-      await refreshOverview();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not save notification settings');
     } finally {

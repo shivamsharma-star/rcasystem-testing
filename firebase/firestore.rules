@@ -71,6 +71,15 @@ service cloud.firestore {
       allow write: if isStaff();
     }
 
+    match /subtypes/{id} {
+      allow read: if resource.data.status in ['live', 'coming_soon'] || isStaff();
+      allow write: if isStaff();
+    }
+
+    match /integrations/{id} {
+      allow read, write: if isStaff();
+    }
+
     match /workshops/{id} {
       allow read: if true;
       allow write: if isStaff();

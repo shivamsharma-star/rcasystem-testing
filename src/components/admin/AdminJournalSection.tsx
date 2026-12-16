@@ -44,6 +44,14 @@ function slugify(text: string): string {
   );
 }
 
+function sanitizeSlugInput(text: string): string {
+  return text
+    .toLowerCase()
+    .replace(/[^a-z0-9-]+/g, '-')
+    .replace(/-{2,}/g, '-')
+    .slice(0, 64);
+}
+
 function isVideoUrl(url: string, kind?: string): boolean {
   return kind === 'video' || /^data:video\//i.test(url) || /\.(mp4|webm|mov)(\?|$)/i.test(url);
 }
@@ -121,7 +129,7 @@ export function AdminJournalSection({
       const finalPost: JournalPostRecord = {
         ...editing,
         title: editing.title.trim(),
-        slug: editing.slug.trim() || slugify(editing.title),
+        slug: slugify(editing.slug || editing.title),
         coverImage: primaryMedia?.url || editing.coverImage || '/images/gallery-lotus.svg',
         coverAlt: primaryMedia?.alt || editing.coverAlt || editing.title,
         media: mediaList,
@@ -236,8 +244,12 @@ export function AdminJournalSection({
                     value={post.status}
                     aria-label={`Status for ${post.title}`}
                     onChange={async (e) => {
-                      await onSavePost({ ...post, status: e.target.value as EntityStatus });
-                      onNotify(`Updated status for "${post.title}".`);
+                      try {
+                        await onSavePost({ ...post, status: e.target.value as EntityStatus });
+                        onNotify(`Updated status for "${post.title}".`);
+                      } catch (err: unknown) {
+                        onError(err instanceof Error ? err.message : 'Unable to update status.');
+                      }
                     }}
                     className="border border-[var(--rca-border-strong)] px-2.5 py-1.5"
                   >
@@ -250,8 +262,12 @@ export function AdminJournalSection({
                   <button
                     type="button"
                     onClick={async () => {
-                      await onDeletePost(post.id);
-                      onNotify(`Deleted journal "${post.title}".`);
+                      try {
+                        await onDeletePost(post.id);
+                        onNotify(`Deleted journal "${post.title}".`);
+                      } catch (err: unknown) {
+                        onError(err instanceof Error ? err.message : 'Unable to delete journal post.');
+                      }
                     }}
                     aria-label={`Delete ${post.title}`}
                     className="border border-red-200 p-1.5 text-[var(--rca-danger)] hover:bg-red-50"
@@ -308,7 +324,7 @@ export function AdminJournalSection({
                   <label className="block font-ui uppercase tracking-[0.12em] mb-1">URL Slug *</label>
                   <input
                     value={editing.slug}
-                    onChange={(e) => setEditing({ ...editing, slug: slugify(e.target.value) })}
+                    onChange={(e) => setEditing({ ...editing, slug: sanitizeSlugInput(e.target.value) })}
                     className="w-full border border-[var(--rca-border-strong)] px-3 py-2"
                   />
                 </div>

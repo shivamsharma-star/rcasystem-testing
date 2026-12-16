@@ -83,6 +83,14 @@ function slugify(text: string): string {
   );
 }
 
+function sanitizeSlugInput(text: string): string {
+  return text
+    .toLowerCase()
+    .replace(/[^a-z0-9-]+/g, '-')
+    .replace(/-{2,}/g, '-')
+    .slice(0, 64);
+}
+
 export function AdminCatalogueSection({
   groups,
   themes,
@@ -120,6 +128,7 @@ export function AdminCatalogueSection({
   const [editingCustomCat, setEditingCustomCat] = useState<CustomCategoryRecord | null>(null);
   const [highlightsText, setHighlightsText] = useState('');
   const [uploadingMedia, setUploadingMedia] = useState(false);
+  const [saving, setSaving] = useState(false);
   const [cloudPickerTarget, setCloudPickerTarget] = useState<'artwork' | 'theme' | 'custom_cat' | null>(
     null
   );
@@ -287,7 +296,11 @@ export function AdminCatalogueSection({
                 <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
-                    onClick={() => setEditingArtwork(structuredClone(art))}
+                    onClick={() => {
+                      setQuickSubtypeOpen(false);
+                      setQuickSubtypeName('');
+                      setEditingArtwork(structuredClone(art));
+                    }}
                     className="border border-[var(--rca-border-strong)] px-3 py-1.5 font-ui uppercase text-[10px] tracking-[0.12em] hover:border-[var(--rca-ink)]"
                   >
                     <ImageIcon className="h-3 w-3 inline mr-1" />
@@ -314,8 +327,12 @@ export function AdminCatalogueSection({
                   <button
                     type="button"
                     onClick={async () => {
-                      await onDeleteArtwork(art.id);
-                      onNotify(`Deleted artwork "${art.name}".`);
+                      try {
+                        await onDeleteArtwork(art.id);
+                        onNotify(`Deleted artwork "${art.name}".`);
+                      } catch (err: unknown) {
+                        onError(err instanceof Error ? err.message : 'Unable to delete artwork');
+                      }
                     }}
                     aria-label={`Delete ${art.name}`}
                     className="border border-red-200 p-1.5 text-[var(--rca-danger)] hover:bg-red-50"
@@ -398,8 +415,12 @@ export function AdminCatalogueSection({
                   <button
                     type="button"
                     onClick={async () => {
-                      await onDeleteGroup(grp.id);
-                      onNotify(`Deleted catalogue type "${grp.name}".`);
+                      try {
+                        await onDeleteGroup(grp.id);
+                        onNotify(`Deleted catalogue type "${grp.name}".`);
+                      } catch (err: unknown) {
+                        onError(err instanceof Error ? err.message : 'Unable to delete catalogue type');
+                      }
                     }}
                     className="border border-red-200 p-1.5 text-[var(--rca-danger)]"
                     aria-label={`Delete ${grp.name}`}
@@ -495,8 +516,12 @@ export function AdminCatalogueSection({
                     <button
                       type="button"
                       onClick={async () => {
-                        await onDeleteSubtype(sub.id);
-                        onNotify(`Deleted subtype "${sub.name}".`);
+                        try {
+                          await onDeleteSubtype(sub.id);
+                          onNotify(`Deleted subtype "${sub.name}".`);
+                        } catch (err: unknown) {
+                          onError(err instanceof Error ? err.message : 'Unable to delete subtype');
+                        }
                       }}
                       className="border border-red-200 p-1.5 text-[var(--rca-danger)]"
                       aria-label={`Delete ${sub.name}`}
@@ -590,8 +615,12 @@ export function AdminCatalogueSection({
                   <button
                     type="button"
                     onClick={async () => {
-                      await onDeleteTheme(th.id);
-                      onNotify(`Deleted series "${th.name}".`);
+                      try {
+                        await onDeleteTheme(th.id);
+                        onNotify(`Deleted series "${th.name}".`);
+                      } catch (err: unknown) {
+                        onError(err instanceof Error ? err.message : 'Unable to delete series');
+                      }
                     }}
                     className="border border-red-200 p-1.5 text-[var(--rca-danger)]"
                     aria-label={`Delete ${th.name}`}
@@ -679,8 +708,12 @@ export function AdminCatalogueSection({
                   <button
                     type="button"
                     onClick={async () => {
-                      await onDeleteCustomCategory(cat.id);
-                      onNotify(`Deleted "${cat.title}".`);
+                      try {
+                        await onDeleteCustomCategory(cat.id);
+                        onNotify(`Deleted "${cat.title}".`);
+                      } catch (err: unknown) {
+                        onError(err instanceof Error ? err.message : 'Unable to delete category');
+                      }
                     }}
                     className="border border-red-200 p-1.5 text-[var(--rca-danger)]"
                     aria-label={`Delete ${cat.title}`}
@@ -708,17 +741,22 @@ export function AdminCatalogueSection({
             </div>
             <button
               type="button"
+              disabled={saving}
               onClick={async () => {
+                if (saving) return;
+                setSaving(true);
                 try {
                   await onSaveSizes(sizes);
                   onNotify('Saved 8 master sizes.');
                 } catch (err: unknown) {
                   onError(err instanceof Error ? err.message : 'Unable to save sizes');
+                } finally {
+                  setSaving(false);
                 }
               }}
-              className="rca-btn-primary px-5 py-2 text-xs"
+              className="rca-btn-primary px-5 py-2 text-xs disabled:opacity-60"
             >
-              Save Sizes
+              {saving ? 'Saving...' : 'Save Sizes'}
             </button>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
@@ -782,7 +820,7 @@ export function AdminCatalogueSection({
                   <input
                     value={editingArtwork.slug}
                     onChange={(e) =>
-                      setEditingArtwork({ ...editingArtwork, slug: slugify(e.target.value) })
+                      setEditingArtwork({ ...editingArtwork, slug: sanitizeSlugInput(e.target.value) })
                     }
                     className="w-full border border-[var(--rca-border-strong)] px-3 py-2"
                   />
@@ -1353,18 +1391,33 @@ export function AdminCatalogueSection({
               </button>
               <button
                 type="button"
+                disabled={saving}
                 onClick={async () => {
+                  if (!editingArtwork || saving) return;
+                  if (!editingArtwork.name.trim()) {
+                    onError('Artwork title is required.');
+                    return;
+                  }
+                  setSaving(true);
                   try {
-                    await onSaveArtwork(editingArtwork);
+                    const normalized: ArtworkRecord = {
+                      ...editingArtwork,
+                      name: editingArtwork.name.trim(),
+                      slug: slugify(editingArtwork.slug || editingArtwork.name),
+                      media: editingArtwork.media.filter((m) => m.url.trim()),
+                    };
+                    await onSaveArtwork(normalized);
                     setEditingArtwork(null);
-                    onNotify('Artwork saved.');
+                    onNotify(`Saved artwork "${normalized.name}".`);
                   } catch (err: unknown) {
                     onError(err instanceof Error ? err.message : 'Unable to save artwork');
+                  } finally {
+                    setSaving(false);
                   }
                 }}
-                className="rca-btn-primary px-6 py-2 text-xs"
+                className="rca-btn-primary px-6 py-2 text-xs disabled:opacity-60"
               >
-                Save Changes
+                {saving ? 'Saving...' : 'Save Changes'}
               </button>
             </div>
           </div>
@@ -1396,7 +1449,9 @@ export function AdminCatalogueSection({
                 <label className="block font-ui uppercase mb-1">Slug *</label>
                 <input
                   value={editingGroup.slug}
-                  onChange={(e) => setEditingGroup({ ...editingGroup, slug: slugify(e.target.value) })}
+                  onChange={(e) =>
+                    setEditingGroup({ ...editingGroup, slug: sanitizeSlugInput(e.target.value) })
+                  }
                   className="w-full border border-[var(--rca-border-strong)] px-3 py-2"
                 />
               </div>
@@ -1470,14 +1525,32 @@ export function AdminCatalogueSection({
               </button>
               <button
                 type="button"
+                disabled={saving}
                 onClick={async () => {
-                  await onSaveGroup(editingGroup);
-                  setEditingGroup(null);
-                  onNotify(`Saved catalogue type "${editingGroup.name}".`);
+                  if (!editingGroup || saving) return;
+                  if (!editingGroup.name.trim()) {
+                    onError('Catalogue type name is required.');
+                    return;
+                  }
+                  setSaving(true);
+                  try {
+                    const normalized: GroupRecord = {
+                      ...editingGroup,
+                      name: editingGroup.name.trim(),
+                      slug: slugify(editingGroup.slug || editingGroup.name),
+                    };
+                    await onSaveGroup(normalized);
+                    setEditingGroup(null);
+                    onNotify(`Saved catalogue type "${normalized.name}".`);
+                  } catch (err: unknown) {
+                    onError(err instanceof Error ? err.message : 'Unable to save catalogue type');
+                  } finally {
+                    setSaving(false);
+                  }
                 }}
-                className="rca-btn-primary px-5 py-2"
+                className="rca-btn-primary px-5 py-2 disabled:opacity-60"
               >
-                Save Type
+                {saving ? 'Saving...' : 'Save Type'}
               </button>
             </div>
           </div>
@@ -1509,7 +1582,9 @@ export function AdminCatalogueSection({
                 <label className="block font-ui uppercase mb-1">Slug *</label>
                 <input
                   value={editingTheme.slug}
-                  onChange={(e) => setEditingTheme({ ...editingTheme, slug: slugify(e.target.value) })}
+                  onChange={(e) =>
+                    setEditingTheme({ ...editingTheme, slug: sanitizeSlugInput(e.target.value) })
+                  }
                   className="w-full border border-[var(--rca-border-strong)] px-3 py-2"
                 />
               </div>
@@ -1619,14 +1694,32 @@ export function AdminCatalogueSection({
               </button>
               <button
                 type="button"
+                disabled={saving}
                 onClick={async () => {
-                  await onSaveTheme(editingTheme);
-                  setEditingTheme(null);
-                  onNotify(`Saved series "${editingTheme.name}".`);
+                  if (!editingTheme || saving) return;
+                  if (!editingTheme.name.trim()) {
+                    onError('Series name is required.');
+                    return;
+                  }
+                  setSaving(true);
+                  try {
+                    const normalized: ThemeRecord = {
+                      ...editingTheme,
+                      name: editingTheme.name.trim(),
+                      slug: slugify(editingTheme.slug || editingTheme.name),
+                    };
+                    await onSaveTheme(normalized);
+                    setEditingTheme(null);
+                    onNotify(`Saved series "${normalized.name}".`);
+                  } catch (err: unknown) {
+                    onError(err instanceof Error ? err.message : 'Unable to save series');
+                  } finally {
+                    setSaving(false);
+                  }
                 }}
-                className="rca-btn-primary px-5 py-2"
+                className="rca-btn-primary px-5 py-2 disabled:opacity-60"
               >
-                Save Series
+                {saving ? 'Saving...' : 'Save Series'}
               </button>
             </div>
           </div>
@@ -1665,7 +1758,7 @@ export function AdminCatalogueSection({
                 <input
                   value={editingSubtype.slug}
                   onChange={(e) =>
-                    setEditingSubtype({ ...editingSubtype, slug: slugify(e.target.value) })
+                    setEditingSubtype({ ...editingSubtype, slug: sanitizeSlugInput(e.target.value) })
                   }
                   className="w-full border border-[var(--rca-border-strong)] px-3 py-2"
                 />
@@ -1759,14 +1852,32 @@ export function AdminCatalogueSection({
               </button>
               <button
                 type="button"
+                disabled={saving}
                 onClick={async () => {
-                  await onSaveSubtype(editingSubtype);
-                  setEditingSubtype(null);
-                  onNotify(`Saved subtype "${editingSubtype.name}".`);
+                  if (!editingSubtype || saving) return;
+                  if (!editingSubtype.name.trim()) {
+                    onError('Subtype name is required.');
+                    return;
+                  }
+                  setSaving(true);
+                  try {
+                    const normalized: SubtypeRecord = {
+                      ...editingSubtype,
+                      name: editingSubtype.name.trim(),
+                      slug: slugify(editingSubtype.slug || editingSubtype.name),
+                    };
+                    await onSaveSubtype(normalized);
+                    setEditingSubtype(null);
+                    onNotify(`Saved subtype "${normalized.name}".`);
+                  } catch (err: unknown) {
+                    onError(err instanceof Error ? err.message : 'Unable to save subtype');
+                  } finally {
+                    setSaving(false);
+                  }
                 }}
-                className="rca-btn-primary px-5 py-2"
+                className="rca-btn-primary px-5 py-2 disabled:opacity-60"
               >
-                Save Subtype
+                {saving ? 'Saving...' : 'Save Subtype'}
               </button>
             </div>
           </div>
@@ -1927,22 +2038,36 @@ export function AdminCatalogueSection({
               </button>
               <button
                 type="button"
+                disabled={saving}
                 onClick={async () => {
-                  const nextCat: CustomCategoryRecord = {
-                    ...editingCustomCat,
-                    slug: editingCustomCat.slug || slugify(editingCustomCat.title),
-                    highlights: highlightsText
-                      .split(/\r?\n/)
-                      .map((s) => s.trim())
-                      .filter(Boolean),
-                  };
-                  await onSaveCustomCategory(nextCat);
-                  setEditingCustomCat(null);
-                  onNotify(`Saved "${nextCat.title}".`);
+                  if (!editingCustomCat || saving) return;
+                  if (!editingCustomCat.title.trim()) {
+                    onError('Category title is required.');
+                    return;
+                  }
+                  setSaving(true);
+                  try {
+                    const nextCat: CustomCategoryRecord = {
+                      ...editingCustomCat,
+                      title: editingCustomCat.title.trim(),
+                      slug: slugify(editingCustomCat.slug || editingCustomCat.title),
+                      highlights: highlightsText
+                        .split(/\r?\n/)
+                        .map((s) => s.trim())
+                        .filter(Boolean),
+                    };
+                    await onSaveCustomCategory(nextCat);
+                    setEditingCustomCat(null);
+                    onNotify(`Saved "${nextCat.title}".`);
+                  } catch (err: unknown) {
+                    onError(err instanceof Error ? err.message : 'Unable to save category');
+                  } finally {
+                    setSaving(false);
+                  }
                 }}
-                className="rca-btn-primary px-5 py-2"
+                className="rca-btn-primary px-5 py-2 disabled:opacity-60"
               >
-                Save Category
+                {saving ? 'Saving...' : 'Save Category'}
               </button>
             </div>
           </div>
