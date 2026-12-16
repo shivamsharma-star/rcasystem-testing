@@ -33,6 +33,7 @@ export function FavoriteButton({
       onClick={handleClick}
       disabled={busy}
       aria-label={isFav ? 'Remove from favourite artworks' : 'Save to favourite artworks'}
+      title={isFav ? 'Saved in Favourites' : 'Save to Favourites'}
       aria-pressed={isFav}
       className={`inline-flex h-8 w-8 items-center justify-center rounded-full border border-[var(--rca-border)] bg-[var(--rca-card)]/90 backdrop-blur-sm transition-all hover:scale-105 ${
         isFav ? 'text-[#9E2A2B] border-[#9E2A2B]/40' : 'text-[var(--rca-ink-secondary)] hover:text-[var(--rca-ink)]'

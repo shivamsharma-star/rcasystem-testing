@@ -1568,6 +1568,11 @@ export async function upsertUserOnSignIn(params: {
       photoURL: params.photoURL ?? existing?.photoURL ?? null,
       isAdmin,
       role,
+      favorites: existing?.favorites ?? [],
+      ...(existing?.whatsappNumber ? { whatsappNumber: existing.whatsappNumber } : {}),
+      ...(existing?.instagramId ? { instagramId: existing.instagramId } : {}),
+      ...(existing?.defaultAddress ? { defaultAddress: existing.defaultAddress } : {}),
+      ...(existing?.fcmTokens ? { fcmTokens: existing.fcmTokens } : {}),
       welcomeEmailSent: params.welcomeEmailSent ?? existing?.welcomeEmailSent ?? false,
       welcomeEmailStatus: params.welcomeEmailStatus ?? existing?.welcomeEmailStatus,
       createdAt: existing?.createdAt || now,
@@ -1603,6 +1608,11 @@ export async function upsertUserOnSignIn(params: {
     photoURL: params.photoURL ?? existing?.photoURL ?? null,
     isAdmin,
     role,
+    favorites: existing?.favorites ?? [],
+    ...(existing?.whatsappNumber ? { whatsappNumber: existing.whatsappNumber } : {}),
+    ...(existing?.instagramId ? { instagramId: existing.instagramId } : {}),
+    ...(existing?.defaultAddress ? { defaultAddress: existing.defaultAddress } : {}),
+    ...(existing?.fcmTokens ? { fcmTokens: existing.fcmTokens } : {}),
     welcomeEmailSent: params.welcomeEmailSent ?? existing?.welcomeEmailSent ?? false,
     ...(params.welcomeEmailStatus ?? existing?.welcomeEmailStatus
       ? { welcomeEmailStatus: params.welcomeEmailStatus ?? existing?.welcomeEmailStatus }
@@ -1648,24 +1658,44 @@ export async function updateUserAdminAccess(params: {
 export async function updateUserSelfProfile(
   uid: string,
   patch: {
+    email?: string;
     displayName?: string;
     whatsappNumber?: string;
     instagramId?: string;
     defaultAddress?: UserProfileRecord['defaultAddress'];
+    favorites?: string[];
     toggleFavoriteId?: string;
     addFcmToken?: string;
   }
 ): Promise<UserProfileRecord | null> {
   const db = getAdminDb();
+  const now = new Date().toISOString();
+
   if (!db) {
     const store = readLocalStore();
-    const target = store.users.find((u) => u.uid === uid);
-    if (!target) return null;
+    let target = store.users.find((u) => u.uid === uid);
+    if (!target) {
+      target = {
+        uid,
+        email: patch.email || '',
+        displayName: patch.displayName || 'Collector',
+        isAdmin: false,
+        role: 'customer',
+        favorites: [],
+        fcmTokens: [],
+        welcomeEmailSent: false,
+        createdAt: now,
+        lastLoginAt: now,
+      };
+      store.users.unshift(target);
+    }
     if (patch.displayName !== undefined) target.displayName = patch.displayName;
     if (patch.whatsappNumber !== undefined) target.whatsappNumber = patch.whatsappNumber;
     if (patch.instagramId !== undefined) target.instagramId = patch.instagramId;
     if (patch.defaultAddress !== undefined) target.defaultAddress = patch.defaultAddress;
-    if (patch.toggleFavoriteId) {
+    if (Array.isArray(patch.favorites)) {
+      target.favorites = Array.from(new Set(patch.favorites.map(String).filter(Boolean)));
+    } else if (patch.toggleFavoriteId) {
       const favs = new Set(target.favorites || []);
       if (favs.has(patch.toggleFavoriteId)) favs.delete(patch.toggleFavoriteId);
       else favs.add(patch.toggleFavoriteId);
@@ -1682,14 +1712,28 @@ export async function updateUserSelfProfile(
 
   const ref = db.collection('users').doc(uid);
   const snap = await ref.get();
-  if (!snap.exists) return null;
-  const existing = snap.data() as UserProfileRecord;
+  const existing: UserProfileRecord = snap.exists
+    ? (snap.data() as UserProfileRecord)
+    : {
+        uid,
+        email: patch.email || '',
+        displayName: patch.displayName || 'Collector',
+        isAdmin: false,
+        role: 'customer',
+        favorites: [],
+        fcmTokens: [],
+        welcomeEmailSent: false,
+        createdAt: now,
+        lastLoginAt: now,
+      };
   const updates: Partial<UserProfileRecord> = {};
   if (patch.displayName !== undefined) updates.displayName = patch.displayName;
   if (patch.whatsappNumber !== undefined) updates.whatsappNumber = patch.whatsappNumber;
   if (patch.instagramId !== undefined) updates.instagramId = patch.instagramId;
   if (patch.defaultAddress !== undefined) updates.defaultAddress = patch.defaultAddress;
-  if (patch.toggleFavoriteId) {
+  if (Array.isArray(patch.favorites)) {
+    updates.favorites = Array.from(new Set(patch.favorites.map(String).filter(Boolean)));
+  } else if (patch.toggleFavoriteId) {
     const favs = new Set(existing.favorites || []);
     if (favs.has(patch.toggleFavoriteId)) favs.delete(patch.toggleFavoriteId);
     else favs.add(patch.toggleFavoriteId);
@@ -1700,8 +1744,13 @@ export async function updateUserSelfProfile(
     tokens.add(patch.addFcmToken.trim());
     updates.fcmTokens = Array.from(tokens).slice(-10);
   }
-  await ref.update(updates);
-  return { ...existing, ...updates };
+  const merged: UserProfileRecord = { ...existing, ...updates };
+  if (snap.exists) {
+    await ref.update(stripUndefinedDeep(updates));
+  } else {
+    await ref.set(stripUndefinedDeep(merged));
+  }
+  return merged;
 }
 
 export async function listEnquiriesForUser(uid: string, email?: string): Promise<EnquiryRecord[]> {

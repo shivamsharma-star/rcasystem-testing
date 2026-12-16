@@ -1,4 +1,7 @@
 import { NextResponse } from 'next/server';
+
+export const dynamic = 'force-dynamic';
+export const revalidate = 0;
 import { verifySignedInUserFromRequest } from '@/lib/firebase/admin';
 import {
   getAllCatalogueData,
@@ -34,13 +37,20 @@ export async function GET(request: Request) {
   const favIds = new Set(profile?.favorites || []);
   const favoriteArtworks = catalogue.artworks.filter((a) => favIds.has(a.id));
 
-  return NextResponse.json({
-    profile,
-    enquiries,
-    workshopRegistrations,
-    orders: ordersWithPayments,
-    favoriteArtworks,
-  });
+  return NextResponse.json(
+    {
+      profile,
+      enquiries,
+      workshopRegistrations,
+      orders: ordersWithPayments,
+      favoriteArtworks,
+    },
+    {
+      headers: {
+        'Cache-Control': 'no-store, no-cache, must-revalidate, max-age=0',
+      },
+    }
+  );
 }
 
 export async function PATCH(request: Request) {
@@ -59,10 +69,14 @@ export async function PATCH(request: Request) {
       city?: string;
       state?: string;
     };
+    favorites?: string[];
     toggleFavoriteId?: string;
     addFcmToken?: string;
   };
 
-  const updated = await updateUserSelfProfile(actor.uid, body);
+  const updated = await updateUserSelfProfile(actor.uid, {
+    ...body,
+    email: actor.email,
+  });
   return NextResponse.json({ profile: updated });
 }

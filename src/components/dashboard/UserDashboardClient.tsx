@@ -133,7 +133,7 @@ export function UserDashboardClient({
       const [apiRes, directFs] = await Promise.all([
         (async () => {
           const headers = await getAuthHeaders();
-          const res = await fetch('/api/user/dashboard', { headers });
+          const res = await fetch('/api/user/dashboard', { headers, cache: 'no-store' });
           return res.ok ? ((await res.json()) as DashboardPayload) : null;
         })(),
         user?.uid ? fetchUserDashboardFromFirestore(user.uid).catch(() => null) : Promise.resolve(null),
@@ -175,7 +175,7 @@ export function UserDashboardClient({
     } finally {
       setFetching(false);
     }
-  }, [getAuthHeaders, user, allArtworks, favorites]);
+  }, [getAuthHeaders, user, allArtworks]);
 
   useEffect(() => {
     if (isSignedIn) {
@@ -198,7 +198,7 @@ export function UserDashboardClient({
         });
       }
       const headers = await getAuthHeaders();
-      await fetch('/api/user/dashboard', {
+      const res = await fetch('/api/user/dashboard', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json', ...headers },
         body: JSON.stringify({
@@ -208,9 +208,14 @@ export function UserDashboardClient({
           defaultAddress,
         }),
       });
+      if (!res.ok) {
+        throw new Error('Could not save profile changes.');
+      }
       setSavedMsg('Profile updated successfully.');
       await refreshProfile();
       await loadDashboard();
+    } catch (err) {
+      setSavedMsg(err instanceof Error ? err.message : 'Unable to save profile.');
     } finally {
       setSaving(false);
     }
@@ -218,9 +223,9 @@ export function UserDashboardClient({
 
   const localFavArtworks = allArtworks.filter((a) => favorites.includes(a.id));
   const displayFavorites =
-    payload?.favoriteArtworks && payload.favoriteArtworks.length > 0
-      ? payload.favoriteArtworks
-      : localFavArtworks;
+    localFavArtworks.length > 0 || favorites.length === 0
+      ? localFavArtworks
+      : payload?.favoriteArtworks || [];
 
   if (loading) {
     return (

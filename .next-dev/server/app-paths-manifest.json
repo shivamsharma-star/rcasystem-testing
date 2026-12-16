@@ -1,6 +1,6 @@
 {
-  "/api/instagram/resolve/route": "app/api/instagram/resolve/route.js",
   "/api/auth/sync-user/route": "app/api/auth/sync-user/route.js",
-  "/page": "app/page.js",
-  "/_not-found/page": "app/_not-found/page.js"
+  "/api/user/dashboard/route": "app/api/user/dashboard/route.js",
+  "/api/instagram/resolve/route": "app/api/instagram/resolve/route.js",
+  "/page": "app/page.js"
 }

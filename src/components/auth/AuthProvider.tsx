@@ -1,6 +1,6 @@
 'use client';
 
-import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { GoogleAuthProvider, getRedirectResult, onAuthStateChanged, type User } from 'firebase/auth';
 import {
   getFirebaseAuth,
@@ -65,12 +65,29 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [loading, setLoading] = useState<boolean>(isFirebaseClientConfigured);
   const [previewStaffEmail, setPreviewStaffEmail] = useState<string | null>(null);
   const [driveAccessToken, setDriveAccessToken] = useState<string | null>(null);
+  const favoritesRef = useRef<string[]>([]);
+  const favRequestSeqRef = useRef(0);
+
+  const setFavoritesSynced = useCallback((next: string[]) => {
+    const deduped = Array.from(new Set(next.filter(Boolean)));
+    favoritesRef.current = deduped;
+    setFavorites(deduped);
+    if (typeof window !== 'undefined') {
+      try {
+        window.localStorage.setItem('rca_favorites', JSON.stringify(deduped));
+      } catch {}
+    }
+  }, []);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
     try {
       const savedFavs = JSON.parse(window.localStorage.getItem('rca_favorites') || '[]') as string[];
-      if (Array.isArray(savedFavs)) setFavorites(savedFavs);
+      if (Array.isArray(savedFavs)) {
+        const deduped = Array.from(new Set(savedFavs.filter(Boolean)));
+        favoritesRef.current = deduped;
+        setFavorites(deduped);
+      }
     } catch {}
     const existingToken = getStoredGoogleDriveToken();
     if (existingToken) setDriveAccessToken(existingToken);
@@ -118,8 +135,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           clientSync = await syncSignedInUserToFirestore(firebaseUser);
           if (clientSync?.profile) {
             setProfile(clientSync.profile);
-            if (clientSync.profile.favorites) {
-              setFavorites(clientSync.profile.favorites);
+            if (Array.isArray(clientSync.profile.favorites) && clientSync.profile.favorites.length > 0) {
+              setFavoritesSynced(clientSync.profile.favorites);
+            } else if (clientSync.isNewUser && favoritesRef.current.length > 0) {
+              const guestFavs = favoritesRef.current;
+              updateClientUserProfileInFirestore(firebaseUser.uid, { favorites: guestFavs }).catch(() => {});
             }
             if (clientSync.profile.isAdmin) {
               setRole('owner');
@@ -164,14 +184,24 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           }
           if (syncData.synced && syncData.user) {
             resolvedAdmin = Boolean(clientSync?.profile.isAdmin || syncData.user.isAdmin);
+            const serverFavs = Array.isArray(syncData.user.favorites) ? syncData.user.favorites : [];
+            const clientFavs = Array.isArray(clientSync?.profile.favorites) ? clientSync.profile.favorites : [];
+            const authoritativeFavs =
+              clientFavs.length > 0
+                ? clientFavs
+                : serverFavs.length > 0
+                ? serverFavs
+                : favoritesRef.current;
+
+            if (authoritativeFavs.length > 0) {
+              setFavoritesSynced(authoritativeFavs);
+            }
             setProfile((prev) => ({
               ...syncData.user!,
               ...prev,
+              favorites: authoritativeFavs,
               isAdmin: resolvedAdmin,
             }));
-            if (!clientSync?.profile && syncData.user.favorites) {
-              setFavorites(syncData.user.favorites);
-            }
           }
         }
 
@@ -318,33 +348,33 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const toggleFavorite = useCallback(
     async (artworkId: string) => {
-      let updatedList: string[] = [];
-      setFavorites((prev) => {
-        updatedList = prev.includes(artworkId)
-          ? prev.filter((id) => id !== artworkId)
-          : [...prev, artworkId];
-        if (typeof window !== 'undefined') {
-          window.localStorage.setItem('rca_favorites', JSON.stringify(updatedList));
-        }
-        return updatedList;
-      });
+      const current = favoritesRef.current;
+      const nextFavorites = current.includes(artworkId)
+        ? current.filter((id) => id !== artworkId)
+        : [...current, artworkId];
 
-      if (user) {
-        try {
-          await updateClientUserProfileInFirestore(user.uid, { favorites: updatedList });
-        } catch {}
+      const seq = ++favRequestSeqRef.current;
+      setFavoritesSynced(nextFavorites);
+      setProfile((prev) => (prev ? { ...prev, favorites: nextFavorites } : prev));
+
+      if (user || previewStaffEmail) {
+        if (user) {
+          updateClientUserProfileInFirestore(user.uid, { favorites: nextFavorites }).catch(() => {});
+        }
         try {
           const headers = await getAuthHeaders();
           const res = await fetch('/api/user/dashboard', {
             method: 'PATCH',
             headers: { 'Content-Type': 'application/json', ...headers },
-            body: JSON.stringify({ toggleFavoriteId: artworkId }),
+            body: JSON.stringify({ favorites: nextFavorites }),
           });
-          if (res.ok) {
-            const json = (await res.json()) as { profile?: UserProfileRecord };
+          if (res.ok && seq === favRequestSeqRef.current) {
+            const json = (await res.json()) as { profile?: UserProfileRecord | null };
             if (json.profile) {
               setProfile(json.profile);
-              if (json.profile.favorites) setFavorites(json.profile.favorites);
+              if (Array.isArray(json.profile.favorites)) {
+                setFavoritesSynced(json.profile.favorites);
+              }
             }
           }
         } catch {
@@ -352,7 +382,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         }
       }
     },
-    [user, getAuthHeaders]
+    [user, previewStaffEmail, getAuthHeaders, setFavoritesSynced]
   );
 
   const refreshProfile = useCallback(async () => {

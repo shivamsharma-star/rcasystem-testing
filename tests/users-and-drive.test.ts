@@ -78,6 +78,20 @@ test('upsertUserOnSignIn creates new user in store and updateUserAdminAccess tog
     });
     assert.deepEqual(toggledOff?.favorites, []);
 
+    const explicitFavs = await updateUserSelfProfile('uid_test_1', {
+      favorites: ['lotus-pond-signature', 'ocean-serenity-shore'],
+    });
+    assert.deepEqual(explicitFavs?.favorites, ['lotus-pond-signature', 'ocean-serenity-shore']);
+
+    // Subsequent sign-in must preserve favorites instead of wiping them
+    const relogin = await upsertUserOnSignIn({
+      uid: 'uid_test_1',
+      email: 'collector@example.com',
+      displayName: 'Test Collector',
+      allowlistedAdmin: false,
+    });
+    assert.deepEqual(relogin.profile.favorites, ['lotus-pond-signature', 'ocean-serenity-shore']);
+
     const userEnqs = await listEnquiriesForUser('uid_test_1', 'collector@example.com');
     assert.equal(Array.isArray(userEnqs), true);
   } finally {

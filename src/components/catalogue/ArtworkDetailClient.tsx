@@ -14,6 +14,7 @@ import type {
 import { trackEvent } from '@/lib/analytics';
 import { resolveMediaUrl } from '@/lib/mediaUrl';
 import { ArtworkCard } from './ArtworkCard';
+import { FavoriteButton } from './FavoriteButton';
 
 interface ArtworkDetailClientProps {
   artwork: ArtworkRecord;
@@ -194,9 +195,14 @@ export function ArtworkDetailClient({
                   </span>
                 )}
               </div>
-              <h1 className="font-display text-3xl sm:text-4xl lg:text-5xl text-[var(--rca-ink)] leading-tight">
-                {artwork.name}
-              </h1>
+              <div className="flex items-start justify-between gap-3">
+                <h1 className="font-display text-3xl sm:text-4xl lg:text-5xl text-[var(--rca-ink)] leading-tight">
+                  {artwork.name}
+                </h1>
+                {artwork.status !== 'coming_soon' && (
+                  <FavoriteButton artworkId={artwork.id} className="mt-1 shrink-0 h-10 w-10" />
+                )}
+              </div>
               {artwork.variationLabel && artwork.variationLabel !== (subtype?.name || artwork.subtypeName) && (
                 <p className="mt-2 font-ui text-xs uppercase tracking-[0.16em] text-[var(--rca-ink-muted)]">
                   {artwork.variationLabel}

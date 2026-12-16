@@ -130,7 +130,30 @@ export async function updateClientUserProfileInFirestore(
   const db = getFirebaseDb();
   if (!db) return;
   const userRef = doc(db, 'users', uid);
-  await setDoc(userRef, stripUndefinedDeep(patch), { merge: true });
+  const cleanPatch = stripUndefinedDeep(patch);
+  try {
+    await updateDoc(userRef, cleanPatch);
+  } catch (err: unknown) {
+    const code = (err as { code?: string })?.code;
+    if (code === 'not-found') {
+      const now = new Date().toISOString();
+      await setDoc(userRef, {
+        uid,
+        email: '',
+        displayName: 'Collector',
+        isAdmin: false,
+        role: 'customer',
+        favorites: [],
+        fcmTokens: [],
+        welcomeEmailSent: false,
+        createdAt: now,
+        lastLoginAt: now,
+        ...cleanPatch,
+      });
+      return;
+    }
+    throw err;
+  }
 }
 
 export async function saveEnquiryDirectToFirestore(enquiry: EnquiryRecord): Promise<void> {
