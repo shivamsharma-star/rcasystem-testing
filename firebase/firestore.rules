@@ -1,0 +1,138 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isStaff() {
+      return isSignedIn() && (
+        request.auth.token.role == 'owner' ||
+        request.auth.token.role == 'editor' ||
+        (exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+         get(/databases/$(database)/documents/users/$(request.auth.uid)).data.isAdmin == true)
+      );
+    }
+
+    function isOwner() {
+      return isSignedIn() && (
+        request.auth.token.role == 'owner' ||
+        (exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+         get(/databases/$(database)/documents/users/$(request.auth.uid)).data.isAdmin == true &&
+         get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'owner')
+      );
+    }
+
+    match /users/{uid} {
+      allow read: if isSignedIn() && (request.auth.uid == uid || isStaff());
+      // Allow newly signed-in user to create their own profile (isAdmin MUST be false)
+      allow create: if isSignedIn() && request.auth.uid == uid
+                    && request.resource.data.isAdmin == false
+                    && request.resource.data.role == 'customer';
+      // Allow user to update profile/favorites without altering isAdmin or role
+      allow update: if (isSignedIn() && request.auth.uid == uid
+                        && request.resource.data.isAdmin == resource.data.isAdmin
+                        && request.resource.data.role == resource.data.role)
+                    || isOwner();
+    }
+
+    match /mediaAssets/{id} {
+      allow read, write: if isStaff();
+    }
+
+    // Public catalogue collections: readable publicly ONLY when live or coming_soon
+    match /groups/{id} {
+      allow read: if resource.data.status in ['live', 'coming_soon'] || isStaff();
+      allow write: if isStaff();
+    }
+
+    match /themes/{id} {
+      allow read: if resource.data.status in ['live', 'coming_soon'] || isStaff();
+      allow write: if isStaff();
+    }
+
+    match /artworks/{id} {
+      allow read: if resource.data.status in ['live', 'coming_soon'] || isStaff();
+      allow write: if isStaff();
+
+      match /variants/{variantId} {
+        allow read: if isStaff() || get(/databases/$(database)/documents/artworks/$(id)).data.status in ['live', 'coming_soon'];
+        allow write: if isStaff();
+      }
+    }
+
+    match /sizes/{id} {
+      allow read: if true;
+      allow write: if isStaff();
+    }
+
+    match /customCategories/{id} {
+      allow read: if resource.data.status in ['live', 'coming_soon'] || isStaff();
+      allow write: if isStaff();
+    }
+
+    match /workshops/{id} {
+      allow read: if true;
+      allow write: if isStaff();
+    }
+
+    match /workshopEvents/{id} {
+      allow read: if resource.data.status in ['live', 'coming_soon', 'archived'] || isStaff();
+      allow write: if isStaff();
+    }
+
+    match /cities/{id} {
+      allow read: if true;
+      allow write: if isStaff();
+    }
+
+    match /journal/{id} {
+      allow read: if resource.data.status == 'live' || isStaff();
+      allow write: if isStaff();
+    }
+
+    match /siteSettings/{id} {
+      allow read: if true;
+      allow write: if isStaff();
+    }
+
+    // Enquiries & subscribers: signed-in users can create their own, staff can read/manage all
+    match /subscribers/{id} {
+      allow create, update: if isSignedIn();
+      allow read, delete: if isStaff();
+    }
+
+    match /enquiries/{id} {
+      allow create: if isSignedIn() && request.resource.data.userId == request.auth.uid;
+      allow read: if isStaff() || (isSignedIn() && resource.data.userId == request.auth.uid);
+      allow update, delete: if isStaff();
+    }
+
+    match /workshopRegistrations/{id} {
+      allow create: if isSignedIn() && request.resource.data.userId == request.auth.uid;
+      allow read: if isStaff() || (isSignedIn() && resource.data.userId == request.auth.uid);
+      allow update, delete: if isStaff();
+    }
+
+    match /contactMessages/{id} {
+      allow create: if isSignedIn() && request.resource.data.userId == request.auth.uid;
+      allow read: if isStaff() || (isSignedIn() && resource.data.userId == request.auth.uid);
+      allow update, delete: if isStaff();
+    }
+
+    match /orders/{id} {
+      allow read: if isStaff() || (isSignedIn() && resource.data.userId == request.auth.uid);
+      allow write: if isStaff();
+
+      match /payments/{paymentId} {
+        allow read: if isStaff() || (isSignedIn() && get(/databases/$(database)/documents/orders/$(id)).data.userId == request.auth.uid);
+        allow write: if isStaff();
+      }
+
+      match /audit/{auditId} {
+        allow read: if isStaff();
+        allow write: if false; // Written exclusively by server Admin SDK
+      }
+    }
+  }
+}

@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="120" height="120">
+  <rect width="120" height="120" rx="4" fill="#111111"/>
+  <rect x="8" y="8" width="104" height="104" rx="2" fill="none" stroke="#DFC072" stroke-width="1.5" stroke-opacity="0.75"/>
+  <!-- Minimalist Lotus Petal & Sun Crest -->
+  <path d="M60 22 C66 34, 66 46, 60 54 C54 46, 54 34, 60 22 Z" fill="none" stroke="#DFC072" stroke-width="1.75"/>
+  <path d="M60 54 C48 48, 38 38, 36 28 C46 32, 54 42, 60 54 Z" fill="none" stroke="#DFC072" stroke-width="1.5"/>
+  <path d="M60 54 C72 48, 82 38, 84 28 C74 32, 66 42, 60 54 Z" fill="none" stroke="#DFC072" stroke-width="1.5"/>
+  <line x1="30" y1="62" x2="90" y2="62" stroke="#DFC072" stroke-width="1" stroke-opacity="0.65"/>
+  <text x="60" y="90" text-anchor="middle" font-family="Georgia, serif" font-size="23" letter-spacing="4" fill="#FAF8F4">RCA</text>
+</svg>

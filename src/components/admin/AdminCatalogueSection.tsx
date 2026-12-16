@@ -1,0 +1,1989 @@
+'use client';
+
+import React, { useMemo, useState } from 'react';
+import {
+  ArrowDown,
+  ArrowUp,
+  Cloud,
+  Image as ImageIcon,
+  Loader2,
+  Plus,
+  Trash2,
+  Upload,
+  X,
+} from 'lucide-react';
+import { resolveMediaUrl } from '@/lib/mediaUrl';
+import { CloudMediaPickerModal } from './CloudMediaPickerModal';
+import type {
+  ArtworkMediaItem,
+  ArtworkRecord,
+  CustomCategoryRecord,
+  CustomerActionType,
+  EntityStatus,
+  GroupRecord,
+  MasterSize,
+  MediaAssetRecord,
+  SubtypeRecord,
+  ThemeRecord,
+} from '@/types/rca';
+
+interface AdminCatalogueSectionProps {
+  groups: GroupRecord[];
+  themes: ThemeRecord[];
+  subtypes: SubtypeRecord[];
+  artworks: ArtworkRecord[];
+  customCategories: CustomCategoryRecord[];
+  sizes: MasterSize[];
+  mediaAssets?: MediaAssetRecord[];
+  getAuthHeaders: () => Promise<Record<string, string>>;
+  uploadMedia: (
+    file: File,
+    folder: 'hero-media' | 'catalogue' | 'journal' | 'reels'
+  ) => Promise<{ url: string; provider: string }>;
+  onDeleteMedia?: (asset: MediaAssetRecord) => Promise<void>;
+  onSaveSizes: (sizes: MasterSize[]) => Promise<void>;
+  onSaveArtwork: (art: ArtworkRecord) => Promise<void>;
+  onDeleteArtwork: (id: string) => Promise<void>;
+  onSaveGroup: (group: GroupRecord) => Promise<void>;
+  onDeleteGroup: (id: string) => Promise<void>;
+  onSaveTheme: (theme: ThemeRecord) => Promise<void>;
+  onDeleteTheme: (id: string) => Promise<void>;
+  onSaveSubtype: (subtype: SubtypeRecord) => Promise<void>;
+  onDeleteSubtype: (id: string) => Promise<void>;
+  onSaveCustomCategory: (cat: CustomCategoryRecord) => Promise<void>;
+  onDeleteCustomCategory: (id: string) => Promise<void>;
+  onSizesChange: (sizes: MasterSize[]) => void;
+  onNotify: (msg: string) => void;
+  onError: (msg: string) => void;
+}
+
+type CatalogueSubTab =
+  | 'artworks'
+  | 'groups'
+  | 'themes'
+  | 'subtypes'
+  | 'custom_categories'
+  | 'sizes';
+
+const STATUS_BADGE: Record<string, string> = {
+  live: 'bg-emerald-500/12 text-[var(--rca-success)] border-emerald-500/35',
+  coming_soon: 'bg-[var(--rca-gold-tint)] text-[var(--rca-gold-text)] border-[var(--rca-gold)]/45',
+  draft: 'bg-[var(--rca-surface-muted)] text-[var(--rca-ink-muted)] border-[var(--rca-border-strong)]',
+  hidden: 'bg-[var(--rca-surface-muted)] text-[var(--rca-ink-muted)] border-[var(--rca-border-strong)]',
+  archived: 'bg-[var(--rca-surface-muted)] text-[var(--rca-ink-muted)] border-[var(--rca-border-strong)]',
+};
+
+function slugify(text: string): string {
+  return (
+    text
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 64) || `item-${Date.now()}`
+  );
+}
+
+export function AdminCatalogueSection({
+  groups,
+  themes,
+  subtypes,
+  artworks,
+  customCategories,
+  sizes,
+  mediaAssets = [],
+  getAuthHeaders,
+  uploadMedia,
+  onDeleteMedia,
+  onSaveSizes,
+  onSaveArtwork,
+  onDeleteArtwork,
+  onSaveGroup,
+  onDeleteGroup,
+  onSaveTheme,
+  onDeleteTheme,
+  onSaveSubtype,
+  onDeleteSubtype,
+  onSaveCustomCategory,
+  onDeleteCustomCategory,
+  onSizesChange,
+  onNotify,
+  onError,
+}: AdminCatalogueSectionProps) {
+  const [subTab, setSubTab] = useState<CatalogueSubTab>('artworks');
+  const [artworkQuery, setArtworkQuery] = useState('');
+  const [editingArtwork, setEditingArtwork] = useState<ArtworkRecord | null>(null);
+  const [editingGroup, setEditingGroup] = useState<GroupRecord | null>(null);
+  const [editingTheme, setEditingTheme] = useState<ThemeRecord | null>(null);
+  const [editingSubtype, setEditingSubtype] = useState<SubtypeRecord | null>(null);
+  const [quickSubtypeOpen, setQuickSubtypeOpen] = useState(false);
+  const [quickSubtypeName, setQuickSubtypeName] = useState('');
+  const [editingCustomCat, setEditingCustomCat] = useState<CustomCategoryRecord | null>(null);
+  const [highlightsText, setHighlightsText] = useState('');
+  const [uploadingMedia, setUploadingMedia] = useState(false);
+  const [cloudPickerTarget, setCloudPickerTarget] = useState<'artwork' | 'theme' | 'custom_cat' | null>(
+    null
+  );
+
+  // AI disabled in admin catalogue (commented out per request)
+  // const [aiOpen, setAiOpen] = useState(false);
+  // const [aiPrompt, setAiPrompt] = useState('');
+  // const [aiBusy, setAiBusy] = useState(false);
+  void getAuthHeaders;
+
+  const filteredArtworks = useMemo(() => {
+    const q = artworkQuery.trim().toLowerCase();
+    if (!q) return artworks;
+    return artworks.filter(
+      (a) =>
+        a.name.toLowerCase().includes(q) ||
+        a.themeSlug.toLowerCase().includes(q) ||
+        (a.subtypeName || '').toLowerCase().includes(q) ||
+        (a.variationLabel || '').toLowerCase().includes(q) ||
+        a.placements.join(' ').toLowerCase().includes(q)
+    );
+  }, [artworks, artworkQuery]);
+
+  /* Admin Catalogue AI temporarily disabled
+  const handleGenerateCatalogueAi = async (e: React.FormEvent) => { ... };
+  */
+
+  return (
+    <div className="space-y-6">
+      {/* Sub-navigation for Full Runtime Catalogue Management */}
+      <div className="flex flex-wrap gap-2 border-b border-[var(--rca-border)] pb-3">
+        {(
+          [
+            ['artworks', `Artworks (${artworks.length})`],
+            ['groups', `Catalogue Types (${groups.length})`],
+            ['themes', `Series / Themes (${themes.length})`],
+            ['subtypes', `Subtypes / Editions (${subtypes.length})`],
+            ['custom_categories', `Installations & Bespoke (${customCategories.length})`],
+            ['sizes', `Master Sizes (${sizes.length})`],
+          ] as const
+        ).map(([id, label]) => (
+          <button
+            key={id}
+            type="button"
+            onClick={() => setSubTab(id)}
+            className={`border px-3.5 py-2 font-ui text-[11px] uppercase tracking-[0.12em] transition-colors ${
+              subTab === id
+                ? 'border-[var(--rca-cta-border)] bg-[var(--rca-cta-bg)] text-[var(--rca-cta-text)] font-medium'
+                : 'border-[var(--rca-border)] bg-[var(--rca-card)] text-[var(--rca-ink-secondary)] hover:border-[var(--rca-gold)]'
+            }`}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+
+      {/* 1. ARTWORKS */}
+      {subTab === 'artworks' && (
+        <div className="border border-[var(--rca-border)] bg-[var(--rca-card)] p-6 space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <h2 className="font-display text-2xl text-[var(--rca-ink)]">
+              Artworks ({filteredArtworks.length})
+            </h2>
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                value={artworkQuery}
+                onChange={(e) => setArtworkQuery(e.target.value)}
+                placeholder="Filter artworks by title, theme, or type..."
+                className="border border-[var(--rca-border-strong)] px-3 py-2 text-xs w-full sm:w-56"
+              />
+              {/* Catalogue AI button commented out per request
+              <button
+                type="button"
+                onClick={() => setAiOpen((v) => !v)}
+                className="rca-btn-secondary px-3.5 py-2 text-[11px]"
+              >
+                <Wand2 className="h-3.5 w-3.5 text-[var(--rca-gold-text)]" />
+                <span>Catalogue AI</span>
+              </button>
+              */}
+              <button
+                type="button"
+                onClick={() => {
+                  const ts = Date.now();
+                  const defaultTheme = themes[0];
+                  setEditingArtwork({
+                    id: `art_${ts}`,
+                    slug: `new-piece-${String(ts).slice(-4)}`,
+                    name: 'New Artwork',
+                    primaryGroupId: defaultTheme?.groupId || groups[0]?.id || 'artworks',
+                    placements: [defaultTheme?.groupSlug || groups[0]?.slug || 'artworks'],
+                    themeId: defaultTheme?.id || 'lotus-pond',
+                    themeSlug: defaultTheme?.slug || 'lotus-pond',
+                    subtypeId: subtypes[0]?.id || '',
+                    subtypeName: subtypes[0]?.name || 'Original Edition',
+                    variationLabel: subtypes[0]?.name || 'Original Edition',
+                    shortDescription: 'Handcrafted resin and mixed-media artwork.',
+                    essay: 'Handcrafted to order by Richa Chandrawanshi Arts.',
+                    materialFinish: 'Archival layered resin and mineral pigments',
+                    media: [{ url: '/images/gallery-lotus.svg', alt: 'New Artwork', kind: 'primary' }],
+                    showPrice: true,
+                    defaultAction: 'enquiry',
+                    bestseller: false,
+                    featuredOrder: artworks.length + 1,
+                    relatedArtworkIds: [],
+                    status: 'live',
+                    launch: {
+                      launchAt: null,
+                      countdown: false,
+                      teaserMedia: ['/images/gallery-texture.svg'],
+                      teaserCopy: '',
+                      ribbon: 'New',
+                      homeFeature: false,
+                      notifyOptIn: false,
+                      autoPublish: false,
+                    },
+                    variants: [
+                      {
+                        id: `art_${ts}-v1`,
+                        artworkId: `art_${ts}`,
+                        name: 'Signature Edition',
+                        sizeInches: '24 x 36 in',
+                        priceInr: 28000,
+                        availability: 'made_to_order',
+                        leadTimeWeeks: '8-10 weeks',
+                        order: 1,
+                      },
+                    ],
+                  });
+                }}
+                className="rca-btn-primary px-3.5 py-2 text-[11px]"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                <span>New Artwork</span>
+              </button>
+            </div>
+          </div>
+
+          {/* Catalogue AI Generator panel commented out per request */}
+
+          <div className="divide-y divide-[var(--rca-border)]">
+            {filteredArtworks.map((art) => (
+              <div
+                key={art.id}
+                className="py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
+              >
+                <div>
+                  <div className="flex items-center gap-2">
+                    <p className="font-display text-lg text-[var(--rca-ink)]">{art.name}</p>
+                    <span
+                      className={`border px-2 py-0.5 text-[10px] uppercase font-ui ${
+                        STATUS_BADGE[art.status] || STATUS_BADGE.draft
+                      }`}
+                    >
+                      {art.status}
+                    </span>
+                  </div>
+                  <p className="text-[var(--rca-ink-muted)]">
+                    Types: {art.placements.join(', ')} · Theme: {art.themeSlug}
+                    {(art.subtypeName || art.variationLabel) &&
+                      ` · Subtype: ${art.subtypeName || art.variationLabel}`}{' '}
+                    · Media: {art.media.length} · Variants: {art.variants.length}
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setEditingArtwork(structuredClone(art))}
+                    className="border border-[var(--rca-border-strong)] px-3 py-1.5 font-ui uppercase text-[10px] tracking-[0.12em] hover:border-[var(--rca-ink)]"
+                  >
+                    <ImageIcon className="h-3 w-3 inline mr-1" />
+                    Edit Full Details
+                  </button>
+                  <select
+                    value={art.status}
+                    onChange={async (e) => {
+                      try {
+                        await onSaveArtwork({ ...art, status: e.target.value as EntityStatus });
+                        onNotify(`Status updated for ${art.name}`);
+                      } catch (err: unknown) {
+                        onError(err instanceof Error ? err.message : 'Unable to update status');
+                      }
+                    }}
+                    className="border border-[var(--rca-border-strong)] px-2.5 py-1.5"
+                  >
+                    {['draft', 'coming_soon', 'live', 'hidden', 'archived'].map((st) => (
+                      <option key={st} value={st}>
+                        {st}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await onDeleteArtwork(art.id);
+                      onNotify(`Deleted artwork "${art.name}".`);
+                    }}
+                    aria-label={`Delete ${art.name}`}
+                    className="border border-red-200 p-1.5 text-[var(--rca-danger)] hover:bg-red-50"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* 2. CATALOGUE TYPES / GROUPS (Artworks, Lighting, Functional Art, Mirrors, Installations, Bespoke Art) */}
+      {subTab === 'groups' && (
+        <div className="border border-[var(--rca-border)] bg-[var(--rca-card)] p-6 space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <h2 className="font-display text-2xl text-[var(--rca-ink)]">
+                Catalogue Types ({groups.length})
+              </h2>
+              <p className="text-xs text-[var(--rca-ink-secondary)]">
+                Manage top-level catalogue types shown in Header Navigation, Homepage Strip, and Collection pages (e.g., Artworks, Lighting, Installations, Bespoke Art).
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                const ts = Date.now();
+                setEditingGroup({
+                  id: `grp_${ts}`,
+                  slug: `new-type-${String(ts).slice(-4)}`,
+                  name: 'New Catalogue Type',
+                  navGroup: 'collections',
+                  description: 'Curated collection description.',
+                  heroImage: '/images/gallery-lotus.svg',
+                  order: groups.length + 1,
+                  defaultAction: 'enquiry',
+                  status: 'live',
+                });
+              }}
+              className="rca-btn-primary px-4 py-2 text-xs shrink-0"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              <span>New Type</span>
+            </button>
+          </div>
+
+          <div className="divide-y divide-[var(--rca-border)]">
+            {groups.map((grp) => (
+              <div
+                key={grp.id}
+                className="py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
+              >
+                <div className="space-y-1">
+                  <div className="flex items-center gap-2">
+                    <span className="font-display text-xl text-[var(--rca-ink)]">{grp.name}</span>
+                    <span
+                      className={`border px-2 py-0.5 text-[10px] uppercase font-ui ${
+                        STATUS_BADGE[grp.status] || STATUS_BADGE.draft
+                      }`}
+                    >
+                      {grp.status}
+                    </span>
+                    <span className="text-[10px] font-ui uppercase text-[var(--rca-gold-text)] border border-[var(--rca-border)] px-2 py-0.5">
+                      {grp.defaultAction}
+                    </span>
+                  </div>
+                  <p className="text-[var(--rca-ink-muted)]">/collections/{grp.slug} · Order #{grp.order}</p>
+                  <p className="text-[var(--rca-ink-secondary)] max-w-2xl">{grp.description}</p>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setEditingGroup(structuredClone(grp))}
+                    className="border border-[var(--rca-border-strong)] px-3 py-1.5 font-ui text-[10px] uppercase tracking-[0.12em] hover:border-[var(--rca-gold)]"
+                  >
+                    Edit Type
+                  </button>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await onDeleteGroup(grp.id);
+                      onNotify(`Deleted catalogue type "${grp.name}".`);
+                    }}
+                    className="border border-red-200 p-1.5 text-[var(--rca-danger)]"
+                    aria-label={`Delete ${grp.name}`}
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* 3B. SUBTYPES / EDITIONS (Signature, Intricate, Padma Vana, Custom Subtypes) */}
+      {subTab === 'subtypes' && (
+        <div className="border border-[var(--rca-border)] bg-[var(--rca-card)] p-6 space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <h2 className="font-display text-2xl text-[var(--rca-ink)]">
+                Catalogue Subtypes &amp; Editions ({subtypes.length})
+              </h2>
+              <p className="text-xs text-[var(--rca-ink-secondary)]">
+                Create runtime subtypes like Signature, Intricate, Padma Vana, Classic Moon, etc. Stored in Firestore and selectable while creating artworks or filtering collections.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                const ts = Date.now();
+                setEditingSubtype({
+                  id: `sub_${ts}`,
+                  slug: `new-subtype-${String(ts).slice(-4)}`,
+                  name: 'New Subtype',
+                  groupSlug: groups[0]?.slug || '',
+                  themeId: '',
+                  description: '',
+                  order: subtypes.length + 1,
+                  status: 'live',
+                });
+              }}
+              className="rca-btn-primary px-4 py-2 text-xs shrink-0"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              <span>New Subtype</span>
+            </button>
+          </div>
+
+          <div className="divide-y divide-[var(--rca-border)]">
+            {subtypes.map((sub) => {
+              const parentGroup = groups.find((g) => g.slug === sub.groupSlug);
+              const parentTheme = themes.find((t) => t.id === sub.themeId);
+              return (
+                <div
+                  key={sub.id}
+                  className="py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
+                >
+                  <div className="space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-display text-xl text-[var(--rca-ink)]">{sub.name}</span>
+                      <span
+                        className={`border px-2 py-0.5 text-[10px] uppercase font-ui ${
+                          STATUS_BADGE[sub.status] || STATUS_BADGE.draft
+                        }`}
+                      >
+                        {sub.status}
+                      </span>
+                      {parentGroup && (
+                        <span className="border border-[var(--rca-border)] px-2 py-0.5 text-[10px] font-ui uppercase text-[var(--rca-gold-text)]">
+                          Type: {parentGroup.name}
+                        </span>
+                      )}
+                      {parentTheme && (
+                        <span className="border border-[var(--rca-border)] px-2 py-0.5 text-[10px] font-ui uppercase text-[var(--rca-ink-secondary)]">
+                          Series: {parentTheme.name}
+                        </span>
+                      )}
+                    </div>
+                    {sub.description && (
+                      <p className="text-[var(--rca-ink-secondary)] max-w-2xl">{sub.description}</p>
+                    )}
+                    <p className="text-[var(--rca-ink-muted)]">
+                      Slug: {sub.slug} · Order #{sub.order}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setEditingSubtype(structuredClone(sub))}
+                      className="border border-[var(--rca-border-strong)] px-3 py-1.5 font-ui text-[10px] uppercase tracking-[0.12em] hover:border-[var(--rca-gold)]"
+                    >
+                      Edit Subtype
+                    </button>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await onDeleteSubtype(sub.id);
+                        onNotify(`Deleted subtype "${sub.name}".`);
+                      }}
+                      className="border border-red-200 p-1.5 text-[var(--rca-danger)]"
+                      aria-label={`Delete ${sub.name}`}
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* 3. SERIES / THEMES */}
+      {subTab === 'themes' && (
+        <div className="border border-[var(--rca-border)] bg-[var(--rca-card)] p-6 space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <h2 className="font-display text-2xl text-[var(--rca-ink)]">
+                Collection Series &amp; Themes ({themes.length})
+              </h2>
+              <p className="text-xs text-[var(--rca-ink-secondary)]">
+                Create or edit themes like Lotus Pond, Ocean, Whale, Moon Lamps, etc.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                const ts = Date.now();
+                const defGrp = groups[0];
+                setEditingTheme({
+                  id: `theme_${ts}`,
+                  groupId: defGrp?.id || 'artworks',
+                  groupSlug: defGrp?.slug || 'artworks',
+                  slug: `new-series-${String(ts).slice(-4)}`,
+                  name: 'New Series',
+                  subtitle: 'Collection Series',
+                  description: 'Describe this artwork series.',
+                  coverImage: '/images/gallery-lotus.svg',
+                  order: themes.length + 1,
+                  status: 'live',
+                  launch: {
+                    launchAt: null,
+                    countdown: false,
+                    teaserMedia: ['/images/gallery-texture.svg'],
+                    teaserCopy: '',
+                    ribbon: 'New',
+                    homeFeature: false,
+                    notifyOptIn: false,
+                    autoPublish: false,
+                  },
+                });
+              }}
+              className="rca-btn-primary px-4 py-2 text-xs shrink-0"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              <span>New Series / Theme</span>
+            </button>
+          </div>
+
+          <div className="divide-y divide-[var(--rca-border)]">
+            {themes.map((th) => (
+              <div
+                key={th.id}
+                className="py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
+              >
+                <div className="space-y-1">
+                  <div className="flex items-center gap-2">
+                    <span className="font-display text-xl text-[var(--rca-ink)]">{th.name}</span>
+                    <span
+                      className={`border px-2 py-0.5 text-[10px] uppercase font-ui ${
+                        STATUS_BADGE[th.status] || STATUS_BADGE.draft
+                      }`}
+                    >
+                      {th.status}
+                    </span>
+                  </div>
+                  <p className="text-[var(--rca-ink-muted)]">
+                    Type: {th.groupSlug} · /collections/{th.groupSlug}/{th.slug}
+                  </p>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setEditingTheme(structuredClone(th))}
+                    className="border border-[var(--rca-border-strong)] px-3 py-1.5 font-ui text-[10px] uppercase tracking-[0.12em] hover:border-[var(--rca-gold)]"
+                  >
+                    Edit Series
+                  </button>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await onDeleteTheme(th.id);
+                      onNotify(`Deleted series "${th.name}".`);
+                    }}
+                    className="border border-red-200 p-1.5 text-[var(--rca-danger)]"
+                    aria-label={`Delete ${th.name}`}
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* 4. INSTALLATIONS & BESPOKE ART CUSTOM CATEGORIES */}
+      {subTab === 'custom_categories' && (
+        <div className="border border-[var(--rca-border)] bg-[var(--rca-card)] p-6 space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <h2 className="font-display text-2xl text-[var(--rca-ink)]">
+                Installations &amp; Bespoke Categories ({customCategories.length})
+              </h2>
+              <p className="text-xs text-[var(--rca-ink-secondary)]">
+                Edit or add commission categories shown on Installations and Bespoke Art pages (Artistic Flooring, Site-Specific Installations, Tailored Paintings, Sculptural Bar Masks, Custom Furniture, etc.).
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                const ts = Date.now();
+                const blank: CustomCategoryRecord = {
+                  id: `cat_${ts}`,
+                  groupSlug: 'art-installations',
+                  slug: `commission-category-${String(ts).slice(-4)}`,
+                  title: 'New Commission Category',
+                  subtitle: 'Bespoke Consultation',
+                  description: 'Describe this installation or bespoke category.',
+                  highlights: ['Custom dimensions in inches', 'On-site consultation'],
+                  gallery: [{ url: '/images/gallery-installation.svg', alt: 'Category preview', kind: 'primary' }],
+                  order: customCategories.length + 1,
+                  status: 'live',
+                };
+                setHighlightsText(blank.highlights.join('\n'));
+                setEditingCustomCat(blank);
+              }}
+              className="rca-btn-primary px-4 py-2 text-xs shrink-0"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              <span>New Category</span>
+            </button>
+          </div>
+
+          <div className="divide-y divide-[var(--rca-border)]">
+            {customCategories.map((cat) => (
+              <div
+                key={cat.id}
+                className="py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
+              >
+                <div className="space-y-1">
+                  <div className="flex items-center gap-2">
+                    <span className="font-display text-xl text-[var(--rca-ink)]">{cat.title}</span>
+                    <span
+                      className={`border px-2 py-0.5 text-[10px] uppercase font-ui ${
+                        STATUS_BADGE[cat.status] || STATUS_BADGE.draft
+                      }`}
+                    >
+                      {cat.status}
+                    </span>
+                    <span className="text-[10px] font-ui uppercase text-[var(--rca-gold-text)] border border-[var(--rca-border)] px-2 py-0.5">
+                      {cat.groupSlug}
+                    </span>
+                  </div>
+                  <p className="text-[var(--rca-ink-secondary)] max-w-2xl">{cat.description}</p>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setHighlightsText((cat.highlights || []).join('\n'));
+                      setEditingCustomCat(structuredClone(cat));
+                    }}
+                    className="border border-[var(--rca-border-strong)] px-3 py-1.5 font-ui text-[10px] uppercase tracking-[0.12em] hover:border-[var(--rca-gold)]"
+                  >
+                    Edit Category
+                  </button>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await onDeleteCustomCategory(cat.id);
+                      onNotify(`Deleted "${cat.title}".`);
+                    }}
+                    className="border border-red-200 p-1.5 text-[var(--rca-danger)]"
+                    aria-label={`Delete ${cat.title}`}
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* 5. MASTER SIZES */}
+      {subTab === 'sizes' && (
+        <div className="border border-[var(--rca-border)] bg-[var(--rca-card)] p-6 space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <h2 className="font-display text-2xl text-[var(--rca-ink)]">
+                Master Sizes (8 Slots · Inches Only)
+              </h2>
+              <p className="text-xs text-[var(--rca-ink-secondary)]">
+                Configure standard inch dimensions (e.g., &ldquo;24 x 36 in&rdquo;).
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={async () => {
+                try {
+                  await onSaveSizes(sizes);
+                  onNotify('Saved 8 master sizes.');
+                } catch (err: unknown) {
+                  onError(err instanceof Error ? err.message : 'Unable to save sizes');
+                }
+              }}
+              className="rca-btn-primary px-5 py-2 text-xs"
+            >
+              Save Sizes
+            </button>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            {sizes.map((s, idx) => (
+              <div key={s.id} className="border border-[var(--rca-border)] p-3 space-y-2 text-xs">
+                <p className="font-ui uppercase tracking-[0.12em] text-[var(--rca-gold-text)]">
+                  Slot {s.slotIndex}
+                </p>
+                <input
+                  value={s.dimensionsInches || ''}
+                  placeholder="e.g. 24 x 36 in"
+                  onChange={(e) => {
+                    const val = e.target.value || null;
+                    const next = [...sizes];
+                    next[idx] = {
+                      ...s,
+                      dimensionsInches: val,
+                      label: val || `Size ${s.slotIndex} (Inches TBD)`,
+                    };
+                    onSizesChange(next);
+                  }}
+                  className="w-full border border-[var(--rca-border-strong)] px-2.5 py-1.5"
+                />
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* ARTWORK EDITOR DRAWER */}
+      {editingArtwork && (
+        <div role="dialog" aria-modal="true" className="fixed inset-0 z-50 bg-black/60 flex justify-end">
+          <div className="bg-[var(--rca-card)] w-full max-w-2xl h-full overflow-y-auto p-6 space-y-5 shadow-2xl">
+            <div className="flex items-center justify-between border-b border-[var(--rca-border)] pb-4">
+              <h2 className="font-display text-2xl text-[var(--rca-ink)]">
+                Edit {editingArtwork.name}
+              </h2>
+              <button
+                type="button"
+                onClick={() => setEditingArtwork(null)}
+                aria-label="Close artwork editor"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="space-y-4 text-xs">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-ui uppercase tracking-[0.12em] mb-1">
+                    Artwork Title *
+                  </label>
+                  <input
+                    value={editingArtwork.name}
+                    onChange={(e) => setEditingArtwork({ ...editingArtwork, name: e.target.value })}
+                    className="w-full border border-[var(--rca-border-strong)] px-3 py-2"
+                  />
+                </div>
+                <div>
+                  <label className="block font-ui uppercase tracking-[0.12em] mb-1">Slug *</label>
+                  <input
+                    value={editingArtwork.slug}
+                    onChange={(e) =>
+                      setEditingArtwork({ ...editingArtwork, slug: slugify(e.target.value) })
+                    }
+                    className="w-full border border-[var(--rca-border-strong)] px-3 py-2"
+                  />
+                </div>
+                <div>
+                  <label className="block font-ui uppercase tracking-[0.12em] mb-1">
+                    Primary Catalogue Type
+                  </label>
+                  <select
+                    value={editingArtwork.primaryGroupId}
+                    onChange={(e) => {
+                      const grp = groups.find((g) => g.id === e.target.value);
+                      const nextPlacements = Array.from(
+                        new Set([grp?.slug || e.target.value, ...editingArtwork.placements])
+                      );
+                      setEditingArtwork({
+                        ...editingArtwork,
+                        primaryGroupId: e.target.value,
+                        placements: nextPlacements,
+                      });
+                    }}
+                    className="w-full border border-[var(--rca-border-strong)] px-3 py-2"
+                  >
+                    {groups.map((g) => (
+                      <option key={g.id} value={g.id}>
+                        {g.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-ui uppercase tracking-[0.12em] mb-1">
+                    Series / Theme
+                  </label>
+                  <select
+                    value={editingArtwork.themeId}
+                    onChange={(e) => {
+                      const th = themes.find((t) => t.id === e.target.value);
+                      setEditingArtwork({
+                        ...editingArtwork,
+                        themeId: e.target.value,
+                        themeSlug: th?.slug || editingArtwork.themeSlug,
+                      });
+                    }}
+                    className="w-full border border-[var(--rca-border-strong)] px-3 py-2"
+                  >
+                    {themes.map((t) => (
+                      <option key={t.id} value={t.id}>
+                        {t.name} ({t.groupSlug})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="block font-ui uppercase tracking-[0.12em]">
+                      Subtype / Edition
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => setQuickSubtypeOpen((v) => !v)}
+                      className="font-ui text-[10px] uppercase tracking-[0.12em] text-[var(--rca-gold-text)] hover:underline"
+                    >
+                      {quickSubtypeOpen ? 'Close' : '+ New Subtype'}
+                    </button>
+                  </div>
+                  <select
+                    value={editingArtwork.subtypeId || ''}
+                    onChange={(e) => {
+                      const sub = subtypes.find((s) => s.id === e.target.value);
+                      setEditingArtwork({
+                        ...editingArtwork,
+                        subtypeId: sub?.id || '',
+                        subtypeName: sub?.name || '',
+                        variationLabel:
+                          sub?.name &&
+                          (!editingArtwork.variationLabel ||
+                            editingArtwork.variationLabel === editingArtwork.subtypeName ||
+                            editingArtwork.variationLabel === 'Original Edition')
+                            ? sub.name
+                            : editingArtwork.variationLabel,
+                      });
+                    }}
+                    className="w-full border border-[var(--rca-border-strong)] px-3 py-2"
+                  >
+                    <option value="">-- Select Subtype (Signature / Intricate / Custom) --</option>
+                    {subtypes.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.name}
+                        {s.themeId ? ` (${themes.find((t) => t.id === s.themeId)?.name || s.themeId})` : ''}
+                      </option>
+                    ))}
+                  </select>
+                  {quickSubtypeOpen && (
+                    <div className="mt-2 flex gap-1.5">
+                      <input
+                        value={quickSubtypeName}
+                        onChange={(e) => setQuickSubtypeName(e.target.value)}
+                        placeholder="e.g. Signature, Intricate, Limited"
+                        className="flex-1 min-w-0 border border-[var(--rca-border-strong)] px-2.5 py-1.5 text-xs"
+                      />
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const trimmed = quickSubtypeName.trim();
+                          if (!trimmed) return;
+                          const grp = groups.find((g) => g.id === editingArtwork.primaryGroupId);
+                          const newSub: SubtypeRecord = {
+                            id: slugify(trimmed),
+                            slug: slugify(trimmed),
+                            name: trimmed,
+                            groupSlug: grp?.slug || '',
+                            themeId: editingArtwork.themeId || '',
+                            description: `${trimmed} subtype`,
+                            order: subtypes.length + 1,
+                            status: 'live',
+                          };
+                          try {
+                            await onSaveSubtype(newSub);
+                            setEditingArtwork({
+                              ...editingArtwork,
+                              subtypeId: newSub.id,
+                              subtypeName: newSub.name,
+                              variationLabel: newSub.name,
+                            });
+                            setQuickSubtypeName('');
+                            setQuickSubtypeOpen(false);
+                            onNotify(`Subtype "${newSub.name}" saved to Firestore.`);
+                          } catch (err: unknown) {
+                            onError(err instanceof Error ? err.message : 'Unable to save subtype');
+                          }
+                        }}
+                        className="rca-btn-primary px-3 py-1.5 text-[10px]"
+                      >
+                        Add
+                      </button>
+                    </div>
+                  )}
+                </div>
+                <div>
+                  <label className="block font-ui uppercase tracking-[0.12em] mb-1">
+                    Edition Display Label
+                  </label>
+                  <input
+                    value={editingArtwork.variationLabel || ''}
+                    onChange={(e) =>
+                      setEditingArtwork({ ...editingArtwork, variationLabel: e.target.value })
+                    }
+                    placeholder="e.g. Signature (7 Sizes)"
+                    className="w-full border border-[var(--rca-border-strong)] px-3 py-2"
+                  />
+                </div>
+                <div>
+                  <label className="block font-ui uppercase tracking-[0.12em] mb-1">
+                    Action Type
+                  </label>
+                  <select
+                    value={editingArtwork.defaultAction}
+                    onChange={(e) =>
+                      setEditingArtwork({
+                        ...editingArtwork,
+                        defaultAction: e.target.value as CustomerActionType,
+                      })
+                    }
+                    className="w-full border border-[var(--rca-border-strong)] px-3 py-2"
+                  >
+                    <option value="enquiry">Enquiry / Order Request</option>
+                    <option value="consultation">Bespoke Consultation</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-ui uppercase tracking-[0.12em] mb-1">Status</label>
+                  <select
+                    value={editingArtwork.status}
+                    onChange={(e) =>
+                      setEditingArtwork({ ...editingArtwork, status: e.target.value as EntityStatus })
+                    }
+                    className="w-full border border-[var(--rca-border-strong)] px-3 py-2"
+                  >
+                    <option value="live">live</option>
+                    <option value="draft">draft</option>
+                    <option value="coming_soon">coming_soon</option>
+                    <option value="hidden">hidden</option>
+                    <option value="archived">archived</option>
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <label className="block font-ui uppercase tracking-[0.12em] mb-1.5">
+                  Show in Catalogue Types
+                </label>
+                <div className="flex flex-wrap gap-2">
+                  {groups.map((g) => {
+                    const checked = editingArtwork.placements.includes(g.slug);
+                    return (
+                      <label
+                        key={g.id}
+                        className="inline-flex items-center gap-1.5 border border-[var(--rca-border)] px-2.5 py-1 cursor-pointer"
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={(e) => {
+                            const next = e.target.checked
+                              ? Array.from(new Set([...editingArtwork.placements, g.slug]))
+                              : editingArtwork.placements.filter((p) => p !== g.slug);
+                            setEditingArtwork({
+                              ...editingArtwork,
+                              placements: next.length > 0 ? next : [g.slug],
+                            });
+                          }}
+                        />
+                        <span>{g.name}</span>
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div>
+                <label className="block font-ui uppercase tracking-[0.12em] mb-1">
+                  Short Description
+                </label>
+                <input
+                  value={editingArtwork.shortDescription}
+                  onChange={(e) =>
+                    setEditingArtwork({ ...editingArtwork, shortDescription: e.target.value })
+                  }
+                  className="w-full border border-[var(--rca-border-strong)] px-3 py-2"
+                />
+              </div>
+
+              <div>
+                <label className="block font-ui uppercase tracking-[0.12em] mb-1">
+                  Material &amp; Finish
+                </label>
+                <input
+                  value={editingArtwork.materialFinish}
+                  onChange={(e) =>
+                    setEditingArtwork({ ...editingArtwork, materialFinish: e.target.value })
+                  }
+                  className="w-full border border-[var(--rca-border-strong)] px-3 py-2"
+                />
+              </div>
+
+              <div className="space-y-3 border-t border-[var(--rca-border)] pt-4">
+                {uploadingMedia && (
+                  <div className="flex items-center gap-2 border border-[var(--rca-gold)] bg-[var(--rca-gold-tint)] px-3 py-2 text-xs text-[var(--rca-ink)]">
+                    <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--rca-gold-text)]" />
+                    <span>Uploading media to Cloud... Please wait.</span>
+                  </div>
+                )}
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <p className="font-ui uppercase tracking-[0.12em] text-[var(--rca-gold-text)]">
+                      Artwork Gallery &amp; Media ({editingArtwork.media.length})
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setCloudPickerTarget('artwork')}
+                      className="inline-flex items-center gap-1.5 border border-[var(--rca-gold)] bg-[var(--rca-gold-tint)] px-3 py-1.5 text-[10px] font-ui uppercase tracking-[0.12em] text-[var(--rca-gold-text)]"
+                    >
+                      <Cloud className="h-3.5 w-3.5" />
+                      <span>Select from Cloud</span>
+                    </button>
+                    <label className="rca-btn-primary px-3 py-1.5 text-[10px] cursor-pointer">
+                      {uploadingMedia ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Upload className="h-3.5 w-3.5" />
+                      )}
+                      <span>{uploadingMedia ? 'Uploading to Cloud...' : 'Upload Photos / Videos'}</span>
+                      <input
+                        type="file"
+                        multiple
+                        accept="image/*,video/mp4,video/webm"
+                        className="sr-only"
+                        disabled={uploadingMedia}
+                        onChange={async (e) => {
+                          const files = Array.from(e.target.files || []);
+                          e.target.value = '';
+                          if (files.length === 0) return;
+                          setUploadingMedia(true);
+                          try {
+                            const uploadedItems: ArtworkMediaItem[] = [];
+                            for (const file of files) {
+                              const res = await uploadMedia(file, 'catalogue');
+                              const isVideo = file.type.startsWith('video/');
+                              uploadedItems.push({
+                                url: res.url,
+                                alt: editingArtwork.name,
+                                kind: isVideo
+                                  ? 'video'
+                                  : editingArtwork.media.length === 0 && uploadedItems.length === 0
+                                    ? 'primary'
+                                    : 'closeup',
+                              });
+                            }
+                            setEditingArtwork((prev) =>
+                              prev ? { ...prev, media: [...prev.media, ...uploadedItems] } : prev
+                            );
+                            onNotify(`${uploadedItems.length} media file(s) added.`);
+                          } catch (err: unknown) {
+                            onError(err instanceof Error ? err.message : 'Upload failed');
+                          } finally {
+                            setUploadingMedia(false);
+                          }
+                        }}
+                      />
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setEditingArtwork({
+                          ...editingArtwork,
+                          media: [
+                            ...editingArtwork.media,
+                            {
+                              url: '',
+                              alt: editingArtwork.name,
+                              kind: editingArtwork.media.length === 0 ? 'primary' : 'closeup',
+                            },
+                          ],
+                        })
+                      }
+                      className="inline-flex items-center gap-1 border border-[var(--rca-border-strong)] px-3 py-1.5 font-ui text-[10px] uppercase tracking-[0.12em]"
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                      <span>Add Link</span>
+                    </button>
+                  </div>
+                </div>
+
+                {editingArtwork.media.map((m, idx) => (
+                  <div
+                    key={`art-media-${idx}`}
+                    className="border border-[var(--rca-border)] bg-[var(--rca-canvas-warm)] p-3 space-y-2.5"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-ui text-[10px] uppercase tracking-[0.12em] text-[var(--rca-ink-secondary)]">
+                        Item #{idx + 1} {idx === 0 ? '· Cover' : ''}
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <select
+                          value={m.kind}
+                          onChange={(e) => {
+                            const nextMedia = [...editingArtwork.media];
+                            nextMedia[idx] = {
+                              ...m,
+                              kind: e.target.value as ArtworkMediaItem['kind'],
+                            };
+                            setEditingArtwork({ ...editingArtwork, media: nextMedia });
+                          }}
+                          className="border border-[var(--rca-border-strong)] bg-[var(--rca-card)] px-2 py-1 text-[11px]"
+                        >
+                          <option value="primary">Primary View</option>
+                          <option value="closeup">Close-Up Detail</option>
+                          <option value="mockup">Room Mockup</option>
+                          <option value="video">Video</option>
+                        </select>
+                        <button
+                          type="button"
+                          disabled={idx === 0}
+                          onClick={() => {
+                            const nextMedia = [...editingArtwork.media];
+                            [nextMedia[idx - 1], nextMedia[idx]] = [nextMedia[idx], nextMedia[idx - 1]];
+                            setEditingArtwork({ ...editingArtwork, media: nextMedia });
+                          }}
+                          className="border border-[var(--rca-border-strong)] bg-[var(--rca-card)] p-1 disabled:opacity-35"
+                        >
+                          <ArrowUp className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={idx === editingArtwork.media.length - 1}
+                          onClick={() => {
+                            const nextMedia = [...editingArtwork.media];
+                            [nextMedia[idx], nextMedia[idx + 1]] = [nextMedia[idx + 1], nextMedia[idx]];
+                            setEditingArtwork({ ...editingArtwork, media: nextMedia });
+                          }}
+                          className="border border-[var(--rca-border-strong)] bg-[var(--rca-card)] p-1 disabled:opacity-35"
+                        >
+                          <ArrowDown className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const nextMedia = editingArtwork.media.filter((_, i) => i !== idx);
+                            setEditingArtwork({ ...editingArtwork, media: nextMedia });
+                          }}
+                          className="border border-red-200 bg-[var(--rca-card)] p-1 text-[var(--rca-danger)]"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="flex gap-3 items-start">
+                      <div className="h-16 w-20 shrink-0 border border-[var(--rca-border)] bg-[var(--rca-card)] overflow-hidden flex items-center justify-center">
+                        {m.url ? (
+                          m.kind === 'video' || /\.(mp4|webm)(\?|$)/i.test(m.url) ? (
+                            <video src={m.url} className="h-full w-full object-cover" muted />
+                          ) : (
+                            // eslint-disable-next-line @next/next/no-img-element
+                            <img src={m.url} alt={m.alt || editingArtwork.name} className="h-full w-full object-cover" />
+                          )
+                        ) : (
+                          <ImageIcon className="h-5 w-5 text-[var(--rca-ink-muted)]" />
+                        )}
+                      </div>
+                      <div className="flex-1 space-y-2 min-w-0">
+                        <input
+                          value={m.url}
+                          placeholder="Paste image/video link..."
+                          onChange={(e) => {
+                            const nextMedia = [...editingArtwork.media];
+                            nextMedia[idx] = { ...m, url: e.target.value };
+                            setEditingArtwork({ ...editingArtwork, media: nextMedia });
+                          }}
+                          className="w-full border border-[var(--rca-border-strong)] bg-[var(--rca-card)] px-2.5 py-1.5 text-xs"
+                        />
+                        <input
+                          value={m.alt}
+                          placeholder="Caption / description..."
+                          onChange={(e) => {
+                            const nextMedia = [...editingArtwork.media];
+                            nextMedia[idx] = { ...m, alt: e.target.value };
+                            setEditingArtwork({ ...editingArtwork, media: nextMedia });
+                          }}
+                          className="w-full border border-[var(--rca-border-strong)] bg-[var(--rca-card)] px-2.5 py-1.5 text-[11px]"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              <div>
+                <label className="block font-ui uppercase tracking-[0.12em] mb-1">
+                  Artwork Story / Details
+                </label>
+                <textarea
+                  rows={3}
+                  value={editingArtwork.essay}
+                  onChange={(e) => setEditingArtwork({ ...editingArtwork, essay: e.target.value })}
+                  className="w-full border border-[var(--rca-border-strong)] px-3 py-2"
+                />
+              </div>
+
+              <div className="flex flex-wrap gap-4">
+                <label className="flex items-center gap-2">
+                  <input
+                    type="checkbox"
+                    checked={editingArtwork.showPrice}
+                    onChange={(e) =>
+                      setEditingArtwork({ ...editingArtwork, showPrice: e.target.checked })
+                    }
+                  />
+                  <span>Show INR price publicly</span>
+                </label>
+                <label className="flex items-center gap-2">
+                  <input
+                    type="checkbox"
+                    checked={editingArtwork.bestseller}
+                    onChange={(e) =>
+                      setEditingArtwork({ ...editingArtwork, bestseller: e.target.checked })
+                    }
+                  />
+                  <span>Bestseller</span>
+                </label>
+              </div>
+
+              {/* Variants Editor with Add & Delete */}
+              <div className="space-y-2 border-t border-[var(--rca-border)] pt-4">
+                <div className="flex items-center justify-between">
+                  <p className="font-ui uppercase tracking-[0.12em] text-[var(--rca-gold-text)]">
+                    Sizes &amp; Variants (Inches &amp; INR)
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setEditingArtwork({
+                        ...editingArtwork,
+                        variants: [
+                          ...editingArtwork.variants,
+                          {
+                            id: `${editingArtwork.id}-v${Date.now()}`,
+                            artworkId: editingArtwork.id,
+                            name: `Size ${editingArtwork.variants.length + 1}`,
+                            sizeInches: '24 x 36 in',
+                            priceInr: null,
+                            availability: 'made_to_order',
+                            leadTimeWeeks: '8-10 weeks',
+                            order: editingArtwork.variants.length + 1,
+                          },
+                        ],
+                      })
+                    }
+                    className="border border-[var(--rca-border-strong)] px-2.5 py-1 font-ui text-[10px] uppercase"
+                  >
+                    + Add Size Variant
+                  </button>
+                </div>
+                {editingArtwork.variants.map((v, idx) => (
+                  <div key={v.id} className="grid grid-cols-12 gap-2 items-center">
+                    <input
+                      value={v.name}
+                      placeholder="Label"
+                      onChange={(e) => {
+                        const next = [...editingArtwork.variants];
+                        next[idx] = { ...v, name: e.target.value };
+                        setEditingArtwork({ ...editingArtwork, variants: next });
+                      }}
+                      className="col-span-4 border border-[var(--rca-border-strong)] px-2 py-1.5"
+                    />
+                    <input
+                      placeholder="e.g. 24 x 36 in"
+                      value={v.sizeInches || ''}
+                      onChange={(e) => {
+                        const next = [...editingArtwork.variants];
+                        next[idx] = { ...v, sizeInches: e.target.value || null };
+                        setEditingArtwork({ ...editingArtwork, variants: next });
+                      }}
+                      className="col-span-4 border border-[var(--rca-border-strong)] px-2 py-1.5"
+                    />
+                    <input
+                      type="number"
+                      placeholder="INR"
+                      value={v.priceInr ?? ''}
+                      onChange={(e) => {
+                        const next = [...editingArtwork.variants];
+                        next[idx] = {
+                          ...v,
+                          priceInr: e.target.value ? Number(e.target.value) : null,
+                        };
+                        setEditingArtwork({ ...editingArtwork, variants: next });
+                      }}
+                      className="col-span-3 border border-[var(--rca-border-strong)] px-2 py-1.5"
+                    />
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setEditingArtwork({
+                          ...editingArtwork,
+                          variants: editingArtwork.variants.filter((_, i) => i !== idx),
+                        })
+                      }
+                      className="col-span-1 text-[var(--rca-danger)] flex justify-center"
+                      aria-label="Remove variant"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div className="pt-4 border-t border-[var(--rca-border)] flex justify-end gap-3">
+              <button
+                type="button"
+                onClick={() => setEditingArtwork(null)}
+                className="border border-[var(--rca-border-strong)] px-4 py-2 font-ui text-xs uppercase"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    await onSaveArtwork(editingArtwork);
+                    setEditingArtwork(null);
+                    onNotify('Artwork saved.');
+                  } catch (err: unknown) {
+                    onError(err instanceof Error ? err.message : 'Unable to save artwork');
+                  }
+                }}
+                className="rca-btn-primary px-6 py-2 text-xs"
+              >
+                Save Changes
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* GROUP (CATALOGUE TYPE) EDITOR MODAL */}
+      {editingGroup && (
+        <div role="dialog" aria-modal="true" className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4">
+          <div className="bg-[var(--rca-card)] border border-[var(--rca-border-strong)] max-w-lg w-full p-6 space-y-4 max-h-[90vh] overflow-y-auto text-xs">
+            <div className="flex items-center justify-between border-b border-[var(--rca-border)] pb-3">
+              <h3 className="font-display text-2xl text-[var(--rca-ink)]">
+                Edit Catalogue Type · {editingGroup.name}
+              </h3>
+              <button type="button" onClick={() => setEditingGroup(null)}>
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block font-ui uppercase mb-1">Name *</label>
+                <input
+                  value={editingGroup.name}
+                  onChange={(e) => setEditingGroup({ ...editingGroup, name: e.target.value })}
+                  className="w-full border border-[var(--rca-border-strong)] px-3 py-2"
+                />
+              </div>
+              <div>
+                <label className="block font-ui uppercase mb-1">Slug *</label>
+                <input
+                  value={editingGroup.slug}
+                  onChange={(e) => setEditingGroup({ ...editingGroup, slug: slugify(e.target.value) })}
+                  className="w-full border border-[var(--rca-border-strong)] px-3 py-2"
+                />
+              </div>
+              <div>
+                <label className="block font-ui uppercase mb-1">Customer Action</label>
+                <select
+                  value={editingGroup.defaultAction}
+                  onChange={(e) =>
+                    setEditingGroup({
+                      ...editingGroup,
+                      defaultAction: e.target.value as CustomerActionType,
+                    })
+                  }
+                  className="w-full border border-[var(--rca-border-strong)] px-3 py-2"
+                >
+                  <option value="enquiry">Catalogue Enquiry</option>
+                  <option value="consultation">Bespoke Consultation</option>
+                </select>
+              </div>
+              <div>
+                <label className="block font-ui uppercase mb-1">Status</label>
+                <select
+                  value={editingGroup.status}
+                  onChange={(e) =>
+                    setEditingGroup({ ...editingGroup, status: e.target.value as EntityStatus })
+                  }
+                  className="w-full border border-[var(--rca-border-strong)] px-3 py-2"
+                >
+                  <option value="live">live</option>
+                  <option value="coming_soon">coming_soon</option>
+                  <option value="draft">draft</option>
+                  <option value="hidden">hidden</option>
+                </select>
+              </div>
+              <div>
+                <label className="block font-ui uppercase mb-1">Order</label>
+                <input
+                  type="number"
+                  value={editingGroup.order}
+                  onChange={(e) =>
+                    setEditingGroup({ ...editingGroup, order: Number(e.target.value) || 1 })
+                  }
+                  className="w-full border border-[var(--rca-border-strong)] px-3 py-2"
+                />
+              </div>
+              <div>
+                <label className="block font-ui uppercase mb-1">Hero Image URL</label>
+                <input
+                  value={editingGroup.heroImage}
+                  onChange={(e) => setEditingGroup({ ...editingGroup, heroImage: e.target.value })}
+                  className="w-full border border-[var(--rca-border-strong)] px-3 py-2"
+                />
+              </div>
+            </div>
+            <div>
+              <label className="block font-ui uppercase mb-1">Description</label>
+              <textarea
+                rows={3}
+                value={editingGroup.description}
+                onChange={(e) => setEditingGroup({ ...editingGroup, description: e.target.value })}
+                className="w-full border border-[var(--rca-border-strong)] px-3 py-2"
+              />
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setEditingGroup(null)}
+                className="border border-[var(--rca-border-strong)] px-4 py-2 font-ui uppercase"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  await onSaveGroup(editingGroup);
+                  setEditingGroup(null);
+                  onNotify(`Saved catalogue type "${editingGroup.name}".`);
+                }}
+                className="rca-btn-primary px-5 py-2"
+              >
+                Save Type
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* THEME / SERIES EDITOR MODAL */}
+      {editingTheme && (
+        <div role="dialog" aria-modal="true" className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4">
+          <div className="bg-[var(--rca-card)] border border-[var(--rca-border-strong)] max-w-lg w-full p-6 space-y-4 max-h-[90vh] overflow-y-auto text-xs">
+            <div className="flex items-center justify-between border-b border-[var(--rca-border)] pb-3">
+              <h3 className="font-display text-2xl text-[var(--rca-ink)]">
+                Edit Series · {editingTheme.name}
+              </h3>
+              <button type="button" onClick={() => setEditingTheme(null)}>
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block font-ui uppercase mb-1">Name *</label>
+                <input
+                  value={editingTheme.name}
+                  onChange={(e) => setEditingTheme({ ...editingTheme, name: e.target.value })}
+                  className="w-full border border-[var(--rca-border-strong)] px-3 py-2"
+                />
+              </div>
+              <div>
+                <label className="block font-ui uppercase mb-1">Slug *</label>
+                <input
+                  value={editingTheme.slug}
+                  onChange={(e) => setEditingTheme({ ...editingTheme, slug: slugify(e.target.value) })}
+                  className="w-full border border-[var(--rca-border-strong)] px-3 py-2"
+                />
+              </div>
+              <div>
+                <label className="block font-ui uppercase mb-1">Parent Catalogue Type</label>
+                <select
+                  value={editingTheme.groupId}
+                  onChange={(e) => {
+                    const grp = groups.find((g) => g.id === e.target.value);
+                    setEditingTheme({
+                      ...editingTheme,
+                      groupId: e.target.value,
+                      groupSlug: grp?.slug || editingTheme.groupSlug,
+                    });
+                  }}
+                  className="w-full border border-[var(--rca-border-strong)] px-3 py-2"
+                >
+                  {groups.map((g) => (
+                    <option key={g.id} value={g.id}>
+                      {g.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block font-ui uppercase mb-1">Status</label>
+                <select
+                  value={editingTheme.status}
+                  onChange={(e) =>
+                    setEditingTheme({ ...editingTheme, status: e.target.value as EntityStatus })
+                  }
+                  className="w-full border border-[var(--rca-border-strong)] px-3 py-2"
+                >
+                  <option value="live">live</option>
+                  <option value="coming_soon">coming_soon</option>
+                  <option value="draft">draft</option>
+                  <option value="hidden">hidden</option>
+                </select>
+              </div>
+              <div>
+                <label className="block font-ui uppercase mb-1">Subtitle</label>
+                <input
+                  value={editingTheme.subtitle || ''}
+                  onChange={(e) => setEditingTheme({ ...editingTheme, subtitle: e.target.value })}
+                  className="w-full border border-[var(--rca-border-strong)] px-3 py-2"
+                />
+              </div>
+              <div>
+                <label className="block font-ui uppercase mb-1">Cover Image</label>
+                <div className="flex gap-1.5">
+                  <input
+                    value={editingTheme.coverImage}
+                    onChange={(e) => setEditingTheme({ ...editingTheme, coverImage: e.target.value })}
+                    className="flex-1 min-w-0 border border-[var(--rca-border-strong)] px-2.5 py-2"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setCloudPickerTarget('theme')}
+                    title="Select cover from Cloud"
+                    className="inline-flex items-center gap-1 border border-[var(--rca-gold)] bg-[var(--rca-gold-tint)] px-2.5 py-2 text-[10px] font-ui uppercase text-[var(--rca-gold-text)]"
+                  >
+                    <Cloud className="h-3.5 w-3.5" />
+                    <span>Cloud</span>
+                  </button>
+                  <label className="inline-flex items-center gap-1 border border-[var(--rca-border-strong)] px-2.5 py-2 cursor-pointer">
+                    {uploadingMedia ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Upload className="h-3.5 w-3.5" />}
+                    <input
+                      type="file"
+                      accept="image/*"
+                      className="sr-only"
+                      disabled={uploadingMedia}
+                      onChange={async (e) => {
+                        const f = e.target.files?.[0];
+                        if (!f) return;
+                        setUploadingMedia(true);
+                        try {
+                          const res = await uploadMedia(f, 'catalogue');
+                          setEditingTheme({ ...editingTheme, coverImage: res.url });
+                          onNotify('Theme cover uploaded to Cloud.');
+                        } catch (err: unknown) {
+                          onError(err instanceof Error ? err.message : 'Upload failed');
+                        } finally {
+                          setUploadingMedia(false);
+                        }
+                      }}
+                    />
+                  </label>
+                </div>
+              </div>
+            </div>
+            <div>
+              <label className="block font-ui uppercase mb-1">Description</label>
+              <textarea
+                rows={3}
+                value={editingTheme.description}
+                onChange={(e) => setEditingTheme({ ...editingTheme, description: e.target.value })}
+                className="w-full border border-[var(--rca-border-strong)] px-3 py-2"
+              />
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setEditingTheme(null)}
+                className="border border-[var(--rca-border-strong)] px-4 py-2 font-ui uppercase"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  await onSaveTheme(editingTheme);
+                  setEditingTheme(null);
+                  onNotify(`Saved series "${editingTheme.name}".`);
+                }}
+                className="rca-btn-primary px-5 py-2"
+              >
+                Save Series
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* SUBTYPE EDITOR MODAL */}
+      {editingSubtype && (
+        <div role="dialog" aria-modal="true" className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4">
+          <div className="bg-[var(--rca-card)] border border-[var(--rca-border-strong)] max-w-lg w-full p-6 space-y-4 text-xs">
+            <div className="flex items-center justify-between border-b border-[var(--rca-border)] pb-3">
+              <h3 className="font-display text-2xl text-[var(--rca-ink)]">
+                Edit Subtype · {editingSubtype.name}
+              </h3>
+              <button type="button" onClick={() => setEditingSubtype(null)}>
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block font-ui uppercase mb-1">Subtype Name *</label>
+                <input
+                  value={editingSubtype.name}
+                  onChange={(e) =>
+                    setEditingSubtype({
+                      ...editingSubtype,
+                      name: e.target.value,
+                    })
+                  }
+                  placeholder="e.g. Signature or Intricate"
+                  className="w-full border border-[var(--rca-border-strong)] px-3 py-2"
+                />
+              </div>
+              <div>
+                <label className="block font-ui uppercase mb-1">Slug *</label>
+                <input
+                  value={editingSubtype.slug}
+                  onChange={(e) =>
+                    setEditingSubtype({ ...editingSubtype, slug: slugify(e.target.value) })
+                  }
+                  className="w-full border border-[var(--rca-border-strong)] px-3 py-2"
+                />
+              </div>
+              <div>
+                <label className="block font-ui uppercase mb-1">Catalogue Type (Optional)</label>
+                <select
+                  value={editingSubtype.groupSlug || ''}
+                  onChange={(e) =>
+                    setEditingSubtype({ ...editingSubtype, groupSlug: e.target.value })
+                  }
+                  className="w-full border border-[var(--rca-border-strong)] px-3 py-2"
+                >
+                  <option value="">All Catalogue Types</option>
+                  {groups.map((g) => (
+                    <option key={g.id} value={g.slug}>
+                      {g.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block font-ui uppercase mb-1">Series / Theme (Optional)</label>
+                <select
+                  value={editingSubtype.themeId || ''}
+                  onChange={(e) =>
+                    setEditingSubtype({ ...editingSubtype, themeId: e.target.value })
+                  }
+                  className="w-full border border-[var(--rca-border-strong)] px-3 py-2"
+                >
+                  <option value="">All Themes</option>
+                  {themes.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block font-ui uppercase mb-1">Status</label>
+                <select
+                  value={editingSubtype.status}
+                  onChange={(e) =>
+                    setEditingSubtype({
+                      ...editingSubtype,
+                      status: e.target.value as EntityStatus,
+                    })
+                  }
+                  className="w-full border border-[var(--rca-border-strong)] px-3 py-2"
+                >
+                  <option value="live">live</option>
+                  <option value="coming_soon">coming_soon</option>
+                  <option value="draft">draft</option>
+                  <option value="hidden">hidden</option>
+                </select>
+              </div>
+              <div>
+                <label className="block font-ui uppercase mb-1">Display Order</label>
+                <input
+                  type="number"
+                  min={1}
+                  value={editingSubtype.order}
+                  onChange={(e) =>
+                    setEditingSubtype({
+                      ...editingSubtype,
+                      order: Number(e.target.value) || 1,
+                    })
+                  }
+                  className="w-full border border-[var(--rca-border-strong)] px-3 py-2"
+                />
+              </div>
+            </div>
+            <div>
+              <label className="block font-ui uppercase mb-1">Description</label>
+              <textarea
+                rows={2}
+                value={editingSubtype.description || ''}
+                onChange={(e) =>
+                  setEditingSubtype({ ...editingSubtype, description: e.target.value })
+                }
+                className="w-full border border-[var(--rca-border-strong)] px-3 py-2"
+              />
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setEditingSubtype(null)}
+                className="border border-[var(--rca-border-strong)] px-4 py-2 font-ui uppercase"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  await onSaveSubtype(editingSubtype);
+                  setEditingSubtype(null);
+                  onNotify(`Saved subtype "${editingSubtype.name}".`);
+                }}
+                className="rca-btn-primary px-5 py-2"
+              >
+                Save Subtype
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* CUSTOM CATEGORY (INSTALLATIONS / BESPOKE ART) EDITOR MODAL */}
+      {editingCustomCat && (
+        <div role="dialog" aria-modal="true" className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4">
+          <div className="bg-[var(--rca-card)] border border-[var(--rca-border-strong)] max-w-lg w-full p-6 space-y-4 max-h-[90vh] overflow-y-auto text-xs">
+            <div className="flex items-center justify-between border-b border-[var(--rca-border)] pb-3">
+              <h3 className="font-display text-2xl text-[var(--rca-ink)]">
+                Edit Commission Category · {editingCustomCat.title}
+              </h3>
+              <button type="button" onClick={() => setEditingCustomCat(null)}>
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block font-ui uppercase mb-1">Title *</label>
+                <input
+                  value={editingCustomCat.title}
+                  onChange={(e) => setEditingCustomCat({ ...editingCustomCat, title: e.target.value })}
+                  className="w-full border border-[var(--rca-border-strong)] px-3 py-2"
+                />
+              </div>
+              <div>
+                <label className="block font-ui uppercase mb-1">Parent Group</label>
+                <select
+                  value={editingCustomCat.groupSlug}
+                  onChange={(e) =>
+                    setEditingCustomCat({ ...editingCustomCat, groupSlug: e.target.value })
+                  }
+                  className="w-full border border-[var(--rca-border-strong)] px-3 py-2"
+                >
+                  {groups.map((g) => (
+                    <option key={g.id} value={g.slug}>
+                      {g.name} ({g.slug})
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block font-ui uppercase mb-1">Subtitle</label>
+                <input
+                  value={editingCustomCat.subtitle || ''}
+                  onChange={(e) =>
+                    setEditingCustomCat({ ...editingCustomCat, subtitle: e.target.value })
+                  }
+                  className="w-full border border-[var(--rca-border-strong)] px-3 py-2"
+                />
+              </div>
+              <div>
+                <label className="block font-ui uppercase mb-1">Status</label>
+                <select
+                  value={editingCustomCat.status}
+                  onChange={(e) =>
+                    setEditingCustomCat({
+                      ...editingCustomCat,
+                      status: e.target.value as EntityStatus,
+                    })
+                  }
+                  className="w-full border border-[var(--rca-border-strong)] px-3 py-2"
+                >
+                  <option value="live">live</option>
+                  <option value="draft">draft</option>
+                  <option value="coming_soon">coming_soon</option>
+                  <option value="hidden">hidden</option>
+                </select>
+              </div>
+              <div className="sm:col-span-2">
+                <label className="block font-ui uppercase mb-1">Preview Image URL</label>
+                <div className="flex gap-2">
+                  <input
+                    value={editingCustomCat.gallery[0]?.url || ''}
+                    onChange={(e) =>
+                      setEditingCustomCat({
+                        ...editingCustomCat,
+                        gallery: [
+                          {
+                            url: e.target.value,
+                            alt: editingCustomCat.title,
+                            kind: 'primary',
+                          },
+                        ],
+                      })
+                    }
+                    className="flex-1 border border-[var(--rca-border-strong)] px-3 py-2"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setCloudPickerTarget('custom_cat')}
+                    className="inline-flex items-center gap-1 border border-[var(--rca-gold)] bg-[var(--rca-gold-tint)] px-3 py-2 text-[10px] font-ui uppercase text-[var(--rca-gold-text)]"
+                  >
+                    <Cloud className="h-3.5 w-3.5" />
+                    <span>Cloud</span>
+                  </button>
+                  <label className="inline-flex items-center gap-1 border border-[var(--rca-border-strong)] px-3 py-2 cursor-pointer">
+                    {uploadingMedia ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Upload className="h-3.5 w-3.5" />}
+                    <span>{uploadingMedia ? 'Uploading...' : 'Upload'}</span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      className="sr-only"
+                      disabled={uploadingMedia}
+                      onChange={async (e) => {
+                        const f = e.target.files?.[0];
+                        if (!f) return;
+                        setUploadingMedia(true);
+                        try {
+                          const res = await uploadMedia(f, 'catalogue');
+                          setEditingCustomCat({
+                            ...editingCustomCat,
+                            gallery: [{ url: res.url, alt: editingCustomCat.title, kind: 'primary' }],
+                          });
+                          onNotify('Image uploaded to Cloud.');
+                        } catch (err: unknown) {
+                          onError(err instanceof Error ? err.message : 'Upload failed');
+                        } finally {
+                          setUploadingMedia(false);
+                        }
+                      }}
+                    />
+                  </label>
+                </div>
+              </div>
+            </div>
+            <div>
+              <label className="block font-ui uppercase mb-1">Description</label>
+              <textarea
+                rows={3}
+                value={editingCustomCat.description}
+                onChange={(e) =>
+                  setEditingCustomCat({ ...editingCustomCat, description: e.target.value })
+                }
+                className="w-full border border-[var(--rca-border-strong)] px-3 py-2"
+              />
+            </div>
+            <div>
+              <label className="block font-ui uppercase mb-1">
+                Highlights (one per line)
+              </label>
+              <textarea
+                rows={3}
+                value={highlightsText}
+                onChange={(e) => setHighlightsText(e.target.value)}
+                className="w-full border border-[var(--rca-border-strong)] px-3 py-2"
+              />
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setEditingCustomCat(null)}
+                className="border border-[var(--rca-border-strong)] px-4 py-2 font-ui uppercase"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  const nextCat: CustomCategoryRecord = {
+                    ...editingCustomCat,
+                    slug: editingCustomCat.slug || slugify(editingCustomCat.title),
+                    highlights: highlightsText
+                      .split(/\r?\n/)
+                      .map((s) => s.trim())
+                      .filter(Boolean),
+                  };
+                  await onSaveCustomCategory(nextCat);
+                  setEditingCustomCat(null);
+                  onNotify(`Saved "${nextCat.title}".`);
+                }}
+                className="rca-btn-primary px-5 py-2"
+              >
+                Save Category
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      <CloudMediaPickerModal
+        open={cloudPickerTarget !== null}
+        onClose={() => setCloudPickerTarget(null)}
+        mediaAssets={mediaAssets}
+        accept={cloudPickerTarget === 'artwork' ? 'all' : 'image'}
+        uploadFolder="catalogue"
+        onUploadMedia={uploadMedia}
+        onDeleteMedia={onDeleteMedia}
+        onSelect={(asset) => {
+          if (cloudPickerTarget === 'artwork' && editingArtwork) {
+            const isVideo = asset.kind === 'video';
+            setEditingArtwork({
+              ...editingArtwork,
+              media: [
+                ...editingArtwork.media,
+                {
+                  url: asset.url,
+                  alt: editingArtwork.name || asset.name,
+                  kind: isVideo ? 'video' : editingArtwork.media.length === 0 ? 'primary' : 'closeup',
+                },
+              ],
+            });
+            onNotify(`Attached "${asset.name}" from Cloud.`);
+          } else if (cloudPickerTarget === 'theme' && editingTheme) {
+            setEditingTheme({ ...editingTheme, coverImage: asset.url });
+            onNotify(`Selected "${asset.name}" from Cloud.`);
+          } else if (cloudPickerTarget === 'custom_cat' && editingCustomCat) {
+            setEditingCustomCat({
+              ...editingCustomCat,
+              gallery: [{ url: asset.url, alt: editingCustomCat.title, kind: 'primary' }],
+            });
+            onNotify(`Selected "${asset.name}" from Cloud.`);
+          }
+        }}
+      />
+    </div>
+  );
+}

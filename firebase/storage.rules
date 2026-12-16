@@ -1,0 +1,33 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isStaff() {
+      return isSignedIn() && (
+        request.auth.token.role == 'owner' ||
+        request.auth.token.role == 'editor'
+      );
+    }
+
+    // Public gallery media uploaded by studio staff
+    match /catalogue/{allPaths=**} {
+      allow read: if true;
+      allow write: if isStaff() && request.resource.size < 15 * 1024 * 1024;
+    }
+
+    match /journal/{allPaths=**} {
+      allow read: if true;
+      allow write: if isStaff() && request.resource.size < 10 * 1024 * 1024;
+    }
+
+    // Customer enquiry reference uploads & manual UPI screenshots (read restricted to staff)
+    match /customer-uploads/{allPaths=**} {
+      allow read: if isStaff();
+      allow write: if request.resource.size < 8 * 1024 * 1024
+                   && request.resource.contentType.matches('image/.*');
+    }
+  }
+}
