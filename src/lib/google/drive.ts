@@ -4,6 +4,14 @@ import { getSavedGoogleDriveConfig } from '@/lib/firebase/repository';
 
 const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.file';
 
+let cachedRuntimeCreds: { creds: ResolvedDriveCredentials | null; expiresAt: number } | null = null;
+const cachedAccessTokens = new Map<string, { token: string; expiresAt: number }>();
+
+export function invalidateDriveTokenCache(): void {
+  cachedRuntimeCreds = null;
+  cachedAccessTokens.clear();
+}
+
 function getOAuthCookieSecret(): string {
   return (
     process.env.GOOGLE_DRIVE_CLIENT_SECRET ||
@@ -154,9 +162,19 @@ export async function resolveGoogleDriveCredentials(
 ): Promise<ResolvedDriveCredentials | null> {
   const fromEnv = resolveEnvCredentials();
   if (fromEnv) return fromEnv;
+
+  if (!bearerToken && !googleAccessToken && cachedRuntimeCreds && Date.now() < cachedRuntimeCreds.expiresAt) {
+    return cachedRuntimeCreds.creds;
+  }
+
   const saved = await getSavedGoogleDriveConfig(bearerToken);
   const fromRuntime = runtimeToResolved(saved);
-  if (fromRuntime) return fromRuntime;
+  if (fromRuntime) {
+    if (!bearerToken && !googleAccessToken) {
+      cachedRuntimeCreds = { creds: fromRuntime, expiresAt: Date.now() + 60_000 };
+    }
+    return fromRuntime;
+  }
   if (googleAccessToken?.trim()) {
     return {
       source: 'session',
@@ -164,6 +182,9 @@ export async function resolveGoogleDriveCredentials(
       accessToken: googleAccessToken.trim(),
       folderId: process.env.GOOGLE_DRIVE_FOLDER_ID?.trim() || undefined,
     };
+  }
+  if (!bearerToken && !googleAccessToken) {
+    cachedRuntimeCreds = { creds: null, expiresAt: Date.now() + 15_000 };
   }
   return null;
 }
@@ -219,7 +240,10 @@ function base64Url(input: Buffer | string): string {
     .replace(/=+$/g, '');
 }
 
-async function getAccessTokenFromOAuth(creds: ResolvedDriveCredentials): Promise<string> {
+async function getAccessTokenFromOAuth(creds: ResolvedDriveCredentials): Promise<{
+  accessToken: string;
+  expiresInSec: number;
+}> {
   const res = await fetch('https://oauth2.googleapis.com/token', {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
@@ -233,11 +257,14 @@ async function getAccessTokenFromOAuth(creds: ResolvedDriveCredentials): Promise
   if (!res.ok) {
     throw new Error(`Google Drive OAuth token error (${res.status}): ${await res.text()}`);
   }
-  const json = (await res.json()) as { access_token: string };
-  return json.access_token;
+  const json = (await res.json()) as { access_token: string; expires_in?: number };
+  return { accessToken: json.access_token, expiresInSec: json.expires_in ?? 3600 };
 }
 
-async function getAccessTokenFromServiceAccount(creds: ResolvedDriveCredentials): Promise<string> {
+async function getAccessTokenFromServiceAccount(creds: ResolvedDriveCredentials): Promise<{
+  accessToken: string;
+  expiresInSec: number;
+}> {
   const email = creds.clientEmail || '';
   const privateKey = (creds.privateKey || '').replace(/\\n/g, '\n');
   const now = Math.floor(Date.now() / 1000);
@@ -269,8 +296,8 @@ async function getAccessTokenFromServiceAccount(creds: ResolvedDriveCredentials)
   if (!res.ok) {
     throw new Error(`Google Drive Service Account token error (${res.status}): ${await res.text()}`);
   }
-  const json = (await res.json()) as { access_token: string };
-  return json.access_token;
+  const json = (await res.json()) as { access_token: string; expires_in?: number };
+  return { accessToken: json.access_token, expiresInSec: json.expires_in ?? 3600 };
 }
 
 export async function getDriveAccessToken(
@@ -279,10 +306,27 @@ export async function getDriveAccessToken(
   if (creds.mode === 'session_token' && creds.accessToken) {
     return creds.accessToken;
   }
-  if (creds.mode === 'oauth') {
-    return getAccessTokenFromOAuth(creds);
+
+  const cacheKey =
+    creds.mode === 'oauth'
+      ? `oauth:${creds.clientId}:${creds.refreshToken?.slice(-12)}`
+      : `sa:${creds.clientEmail}`;
+  const cached = cachedAccessTokens.get(cacheKey);
+  if (cached && Date.now() < cached.expiresAt) {
+    return cached.token;
   }
-  return getAccessTokenFromServiceAccount(creds);
+
+  const result =
+    creds.mode === 'oauth'
+      ? await getAccessTokenFromOAuth(creds)
+      : await getAccessTokenFromServiceAccount(creds);
+
+  const ttlMs = Math.max(60, result.expiresInSec - 120) * 1000;
+  cachedAccessTokens.set(cacheKey, {
+    token: result.accessToken,
+    expiresAt: Date.now() + ttlMs,
+  });
+  return result.accessToken;
 }
 
 export async function verifyDriveCredentials(

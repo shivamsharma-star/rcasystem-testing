@@ -17,6 +17,7 @@ export function StudioPreloader({
   heroVideoUrl,
 }: StudioPreloaderProps) {
   const pathname = usePathname();
+  void heroVideoUrl;
   const [phase, setPhase] = useState<'visible' | 'fading' | 'done'>('done');
   const minTimeElapsedRef = useRef(false);
   const videoBufferedRef = useRef(false);
@@ -55,12 +56,12 @@ export function StudioPreloader({
       if (videoBufferedRef.current) {
         startFadeOut();
       }
-    }, 2400);
+    }, 900);
 
-    // Hard cap at 3.2s so visitors never wait indefinitely if network is slow
+    // Hard cap at 1.4s so visitors see the hero video right away
     const maxTimer = window.setTimeout(() => {
       startFadeOut();
-    }, 3200);
+    }, 1400);
 
     return () => {
       window.clearTimeout(minTimer);
@@ -86,18 +87,17 @@ export function StudioPreloader({
         phase === 'fading' ? 'opacity-0 pointer-events-none' : 'opacity-100'
       }`}
     >
-      {/* Hidden preloader video warms browser HTTP/stream cache while 2.5s intro runs */}
-      {heroVideoUrl && (
-        <video
-          src={heroVideoUrl}
-          preload="auto"
-          muted
-          playsInline
-          onLoadedData={handleVideoBuffered}
-          onCanPlayThrough={handleVideoBuffered}
-          className="hidden"
-        />
-      )}
+      {/* Only warm fast local fallback here so LuxuryHero owns the single high-priority Drive video stream */}
+      <video
+        src="/hero/video.mp4"
+        preload="auto"
+        muted
+        playsInline
+        onLoadedData={handleVideoBuffered}
+        onCanPlayThrough={handleVideoBuffered}
+        onError={handleVideoBuffered}
+        className="hidden"
+      />
 
       {/* Ambient Radial Studio Glow */}
       <div className="pointer-events-none absolute h-80 w-80 rounded-full bg-[radial-gradient(circle,rgba(223,192,114,0.22),transparent_70%)] blur-3xl" />
@@ -146,7 +146,7 @@ export function StudioPreloader({
         </div>
 
         <div className="w-48 h-[2px] overflow-hidden rounded-full bg-white/15">
-          <div className="h-full w-full origin-left bg-gradient-to-r from-[#B59A5B] via-[#DFC072] to-[#FAF8F4] animate-[rcaRevealBar_2.4s_cubic-bezier(0.22,1,0.36,1)_forwards]" />
+          <div className="h-full w-full origin-left bg-gradient-to-r from-[#B59A5B] via-[#DFC072] to-[#FAF8F4] animate-[rcaRevealBar_1.1s_cubic-bezier(0.22,1,0.36,1)_forwards]" />
         </div>
       </div>
 

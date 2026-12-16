@@ -7,23 +7,52 @@ import { ArrowRight, Sparkles, Volume2, VolumeX } from 'lucide-react';
 import type { SiteSettingsHome } from '@/types/rca';
 import { resolveMediaUrl } from '@/lib/mediaUrl';
 
+const LOCAL_FALLBACK_HERO_VIDEO = '/hero/video.mp4';
+
 export function LuxuryHero({ settings }: { settings: SiteSettingsHome }) {
   const [muted, setMuted] = useState(true);
-  const [videoReady, setVideoReady] = useState(false);
-  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const [primaryVideoReady, setPrimaryVideoReady] = useState(false);
+  const [primaryVideoFailed, setPrimaryVideoFailed] = useState(false);
+  const [fallbackVideoReady, setFallbackVideoReady] = useState(false);
+  const [fallbackVideoFailed, setFallbackVideoFailed] = useState(false);
+  const primaryVideoRef = useRef<HTMLVideoElement | null>(null);
+  const fallbackVideoRef = useRef<HTMLVideoElement | null>(null);
 
   const resolvedVideoUrl = resolveMediaUrl(settings.heroVideoUrl);
   const resolvedPosterUrl = resolveMediaUrl(settings.heroVideoPoster || settings.heroImage);
   const resolvedHeroImage = resolveMediaUrl(settings.heroImage) || '/images/gallery-hero.svg';
-  const hasVideo = Boolean(resolvedVideoUrl && resolvedVideoUrl.trim().length > 0);
+  const hasConfiguredVideo = Boolean(resolvedVideoUrl && resolvedVideoUrl.trim().length > 0);
+  const isSameAsFallback = resolvedVideoUrl === LOCAL_FALLBACK_HERO_VIDEO;
+  const showFallbackVideo = !isSameAsFallback && !fallbackVideoFailed;
+  const activePrimaryReady = hasConfiguredVideo && primaryVideoReady && !primaryVideoFailed;
+  const activeFallbackReady = showFallbackVideo && fallbackVideoReady;
+  const anyVideoReady = activePrimaryReady || activeFallbackReady;
 
   useEffect(() => {
-    setVideoReady(false);
-    const el = videoRef.current;
+    setPrimaryVideoReady(false);
+    setPrimaryVideoFailed(false);
+    const el = primaryVideoRef.current;
     if (el && el.readyState >= 2) {
-      setVideoReady(true);
+      setPrimaryVideoReady(true);
     }
   }, [resolvedVideoUrl]);
+
+  useEffect(() => {
+    const fb = fallbackVideoRef.current;
+    if (fb && fb.readyState >= 2) {
+      setFallbackVideoReady(true);
+    }
+  }, []);
+
+  useEffect(() => {
+    const fb = fallbackVideoRef.current;
+    if (!fb) return;
+    if (activePrimaryReady) {
+      fb.pause();
+    } else if (!fallbackVideoFailed) {
+      fb.play().catch(() => {});
+    }
+  }, [activePrimaryReady, fallbackVideoFailed]);
 
   return (
     <section className="relative overflow-hidden bg-[#141413] text-white min-h-[82vh] sm:min-h-[88vh] flex items-center border-b border-[#2C2923]">
@@ -51,7 +80,7 @@ export function LuxuryHero({ settings }: { settings: SiteSettingsHome }) {
           {/* Captivating Pre-Video Studio Animation Layer (visible immediately until video plays) */}
           <div
             className={`pointer-events-none absolute inset-0 transition-opacity duration-1000 ${
-              videoReady ? 'opacity-0' : 'opacity-100'
+              anyVideoReady ? 'opacity-0' : 'opacity-100'
             }`}
           >
             {/* Moving Champagne-Gold Light Ribbon */}
@@ -78,10 +107,34 @@ export function LuxuryHero({ settings }: { settings: SiteSettingsHome }) {
             </svg>
           </div>
 
-          {/* Hero Video stays fixed in viewport while page scrolls upward */}
-          {hasVideo && (
+          {/* Instant local fallback video (/hero/video.mp4) plays immediately while Drive video loads */}
+          {showFallbackVideo && (
             <video
-              ref={videoRef}
+              ref={fallbackVideoRef}
+              src={LOCAL_FALLBACK_HERO_VIDEO}
+              poster={resolvedPosterUrl}
+              preload="auto"
+              autoPlay
+              muted={muted || activePrimaryReady}
+              loop
+              playsInline
+              onLoadedData={() => setFallbackVideoReady(true)}
+              onCanPlay={() => setFallbackVideoReady(true)}
+              onPlaying={() => setFallbackVideoReady(true)}
+              onError={() => {
+                setFallbackVideoReady(false);
+                setFallbackVideoFailed(true);
+              }}
+              className={`absolute inset-0 h-full w-full object-cover transition-opacity duration-700 ${
+                activeFallbackReady && !activePrimaryReady ? 'opacity-95' : 'opacity-0'
+              }`}
+            />
+          )}
+
+          {/* Primary configured / Google Drive Hero Video crossfades in once loaded */}
+          {hasConfiguredVideo && (
+            <video
+              ref={primaryVideoRef}
               key={resolvedVideoUrl}
               src={resolvedVideoUrl}
               poster={resolvedPosterUrl}
@@ -90,11 +143,26 @@ export function LuxuryHero({ settings }: { settings: SiteSettingsHome }) {
               muted={muted}
               loop
               playsInline
-              onLoadedData={() => setVideoReady(true)}
-              onCanPlay={() => setVideoReady(true)}
-              onPlaying={() => setVideoReady(true)}
+              onLoadedData={() => {
+                setPrimaryVideoFailed(false);
+                setPrimaryVideoReady(true);
+                primaryVideoRef.current?.play().catch(() => {});
+              }}
+              onCanPlay={() => {
+                setPrimaryVideoFailed(false);
+                setPrimaryVideoReady(true);
+                primaryVideoRef.current?.play().catch(() => {});
+              }}
+              onPlaying={() => {
+                setPrimaryVideoFailed(false);
+                setPrimaryVideoReady(true);
+              }}
+              onError={() => {
+                setPrimaryVideoReady(false);
+                setPrimaryVideoFailed(true);
+              }}
               className={`absolute inset-0 h-full w-full object-cover transition-opacity duration-700 ${
-                videoReady ? 'opacity-95' : 'opacity-0'
+                activePrimaryReady ? 'opacity-95' : 'opacity-0'
               }`}
             />
           )}
@@ -177,14 +245,14 @@ export function LuxuryHero({ settings }: { settings: SiteSettingsHome }) {
             <span />
           )}
 
-          {hasVideo && !videoReady && (
+          {(hasConfiguredVideo || showFallbackVideo) && !anyVideoReady && (
             <span className="inline-flex items-center gap-2 rounded-full border border-[#DFC072]/40 bg-black/55 px-3.5 py-1.5 text-[10px] font-ui uppercase tracking-[0.16em] text-[#DFC072] backdrop-blur-md">
               <span className="h-2 w-2 rounded-full bg-[#DFC072] animate-ping" />
               <span>Studio Showcase</span>
             </span>
           )}
 
-          {hasVideo && videoReady && (
+          {anyVideoReady && (
             <button
               type="button"
               onClick={() => setMuted((m) => !m)}
