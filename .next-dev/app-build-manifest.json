@@ -45,6 +45,26 @@
       "static/chunks/webpack.js",
       "static/chunks/main-app.js",
       "static/chunks/app/api/user/dashboard/route.js"
+    ],
+    "/collections/[groupSlug]/loading": [
+      "static/chunks/webpack.js",
+      "static/chunks/main-app.js",
+      "static/chunks/app/collections/[groupSlug]/loading.js"
+    ],
+    "/collections/[groupSlug]/[themeSlug]/page": [
+      "static/chunks/webpack.js",
+      "static/chunks/main-app.js",
+      "static/chunks/app/collections/[groupSlug]/[themeSlug]/page.js"
+    ],
+    "/artworks/[slug]/loading": [
+      "static/chunks/webpack.js",
+      "static/chunks/main-app.js",
+      "static/chunks/app/artworks/[slug]/loading.js"
+    ],
+    "/artworks/[slug]/page": [
+      "static/chunks/webpack.js",
+      "static/chunks/main-app.js",
+      "static/chunks/app/artworks/[slug]/page.js"
     ]
   }
 }

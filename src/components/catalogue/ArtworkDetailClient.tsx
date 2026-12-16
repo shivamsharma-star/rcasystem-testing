@@ -102,27 +102,21 @@ export function ArtworkDetailClient({
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-14 items-start">
           {/* Left: Media Gallery */}
           <div className="lg:col-span-7 space-y-4">
-            <div className="relative aspect-[4/5] max-h-[580px] mx-auto w-full rounded-2xl bg-[var(--rca-surface-muted)] border border-[var(--rca-border)] shadow-xs overflow-hidden">
+            <div className="relative w-full min-h-[340px] sm:min-h-[440px] rounded-2xl bg-[var(--rca-canvas-warm)] border border-[var(--rca-border)] shadow-xs overflow-hidden flex items-center justify-center">
               {activeMedia?.kind === 'video' ? (
                 <video
                   src={resolveMediaUrl(activeMedia.url)}
                   controls
                   playsInline
-                  className="h-full w-full object-cover"
+                  className="block w-full max-h-[760px] h-auto object-contain bg-black"
                 />
               ) : (
                 activeMedia && (
-                  <Image
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img
                     src={resolveMediaUrl(activeMedia.url)}
                     alt={activeMedia.alt || artwork.name}
-                    fill
-                    priority
-                    unoptimized={
-                      /^https?:\/\//i.test(resolveMediaUrl(activeMedia.url)) ||
-                      resolveMediaUrl(activeMedia.url).startsWith('/api/media/')
-                    }
-                    sizes="(max-width: 1024px) 100vw, 55vw"
-                    className="object-cover"
+                    className="block w-full h-auto max-h-[760px] object-contain"
                   />
                 )
               )}
@@ -132,7 +126,7 @@ export function ArtworkDetailClient({
                   type="button"
                   onClick={() => setZoomOpen(true)}
                   aria-label="Zoom artwork image"
-                  className="absolute bottom-4 right-4 inline-flex items-center gap-1.5 border border-[var(--rca-border-strong)] bg-[var(--rca-card)]/95 px-3 py-1.5 font-ui text-[11px] uppercase tracking-[0.14em] text-[var(--rca-ink)] hover:border-[var(--rca-gold)]"
+                  className="absolute bottom-4 right-4 inline-flex items-center gap-1.5 rounded-lg border border-[var(--rca-border-strong)] bg-[var(--rca-card)]/95 px-3 py-1.5 font-ui text-[11px] uppercase tracking-[0.14em] text-[var(--rca-ink)] hover:border-[var(--rca-gold)] backdrop-blur-sm"
                 >
                   <Maximize2 className="h-3.5 w-3.5" aria-hidden="true" />
                   <span>Zoom</span>
@@ -140,7 +134,7 @@ export function ArtworkDetailClient({
               )}
 
               {activeMedia && (
-                <span className="absolute left-4 top-4 border border-[var(--rca-border)] bg-[var(--rca-card)]/90 px-3 py-1 font-ui text-[10px] uppercase tracking-[0.16em] text-[var(--rca-ink)]">
+                <span className="absolute left-4 top-4 rounded-md border border-[var(--rca-border)] bg-[var(--rca-card)]/90 px-3 py-1 font-ui text-[10px] uppercase tracking-[0.16em] text-[var(--rca-ink)] backdrop-blur-sm">
                   {kindLabel[activeMedia.kind] || 'Gallery View'}
                 </span>
               )}
@@ -154,23 +148,32 @@ export function ArtworkDetailClient({
                     type="button"
                     onClick={() => setActiveMediaIdx(idx)}
                     aria-label={`View ${kindLabel[m.kind] || `image ${idx + 1}`}`}
-                      className={`relative aspect-square overflow-hidden rounded-xl border transition-all ${
-                        idx === activeMediaIdx
-                          ? 'border-[var(--rca-gold)] ring-2 ring-[var(--rca-gold)]/50'
-                          : 'border-[var(--rca-border)] opacity-75 hover:opacity-100'
-                      }`}
+                    className={`relative aspect-square overflow-hidden rounded-xl border bg-[var(--rca-canvas-warm)] transition-all ${
+                      idx === activeMediaIdx
+                        ? 'border-[var(--rca-gold)] ring-2 ring-[var(--rca-gold)]/50'
+                        : 'border-[var(--rca-border)] opacity-75 hover:opacity-100'
+                    }`}
                   >
-                    <Image
-                      src={resolveMediaUrl(m.url)}
-                      alt={m.alt}
-                      fill
-                      unoptimized={
-                        /^https?:\/\//i.test(resolveMediaUrl(m.url)) ||
-                        resolveMediaUrl(m.url).startsWith('/api/media/')
-                      }
-                      sizes="120px"
-                      className="object-cover"
-                    />
+                    {m.kind === 'video' ? (
+                      <video
+                        src={resolveMediaUrl(m.url)}
+                        muted
+                        playsInline
+                        className="h-full w-full object-contain bg-black"
+                      />
+                    ) : (
+                      <Image
+                        src={resolveMediaUrl(m.url)}
+                        alt={m.alt}
+                        fill
+                        unoptimized={
+                          /^https?:\/\//i.test(resolveMediaUrl(m.url)) ||
+                          resolveMediaUrl(m.url).startsWith('/api/media/')
+                        }
+                        sizes="120px"
+                        className="object-contain p-1"
+                      />
+                    )}
                   </button>
                 ))}
               </div>
@@ -392,10 +395,13 @@ export function ArtworkDetailClient({
             onClick={(e) => e.stopPropagation()}
           >
             <Image
-              src={activeMedia.url}
+              src={resolveMediaUrl(activeMedia.url)}
               alt={activeMedia.alt || artwork.name}
               fill
-              unoptimized={/^https?:\/\//i.test(activeMedia.url)}
+              unoptimized={
+                /^https?:\/\//i.test(resolveMediaUrl(activeMedia.url)) ||
+                resolveMediaUrl(activeMedia.url).startsWith('/api/media/')
+              }
               sizes="100vw"
               className="object-contain"
             />

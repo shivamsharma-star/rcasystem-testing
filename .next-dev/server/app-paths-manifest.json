@@ -1,6 +1,5 @@
 {
-  "/api/auth/sync-user/route": "app/api/auth/sync-user/route.js",
-  "/api/user/dashboard/route": "app/api/user/dashboard/route.js",
-  "/api/instagram/resolve/route": "app/api/instagram/resolve/route.js",
-  "/page": "app/page.js"
+  "/page": "app/page.js",
+  "/collections/[groupSlug]/[themeSlug]/page": "app/collections/[groupSlug]/[themeSlug]/page.js",
+  "/artworks/[slug]/page": "app/artworks/[slug]/page.js"
 }
