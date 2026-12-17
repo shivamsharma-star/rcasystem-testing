@@ -4,7 +4,7 @@ import {
   getSiteSettings,
   updateUserSelfProfile,
 } from '@/lib/firebase/repository';
-import { verifySignedInUserFromRequest } from '@/lib/firebase/admin';
+import { isFirebaseAdminConfigured, verifySignedInUserFromRequest } from '@/lib/firebase/admin';
 import { sendAdminFcmPushNotification } from '@/lib/firebase/fcmAdmin';
 import { getAdminNotificationRecipients, sendBulkStudioEmails } from '@/lib/email/welcome';
 import { resolveFormFields } from '@/lib/formDefaults';
@@ -124,6 +124,7 @@ export async function POST(request: Request) {
     return NextResponse.json({
       id: record.id,
       registration: record,
+      persistedToFirestore: isFirebaseAdminConfigured,
       message:
         'Workshop registration received. Seat confirmation and payment details will be shared on WhatsApp.',
     });

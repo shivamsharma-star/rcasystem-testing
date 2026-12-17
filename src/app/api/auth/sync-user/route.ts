@@ -1,7 +1,16 @@
 import { NextResponse } from 'next/server';
-import { getAllowlistedAdminEmails, verifySignedInUserFromRequest } from '@/lib/firebase/admin';
+import {
+  getAdminDb,
+  getAllowlistedAdminEmails,
+  isFirebaseAdminConfigured,
+  verifySignedInUserFromRequest,
+} from '@/lib/firebase/admin';
 import { sendAdminFcmPushNotification } from '@/lib/firebase/fcmAdmin';
-import { getSiteSettings, upsertUserOnSignIn } from '@/lib/firebase/repository';
+import {
+  getSiteSettings,
+  invalidateUserProfileCache,
+  upsertUserOnSignIn,
+} from '@/lib/firebase/repository';
 import { sendNewUserWelcomeEmail } from '@/lib/email/welcome';
 
 export async function POST(request: Request) {
@@ -73,20 +82,38 @@ export async function POST(request: Request) {
         siteUrl,
       });
 
-      const updated = await upsertUserOnSignIn({
-        uid: verified.uid,
-        email,
-        displayName,
-        photoURL: verified.picture || null,
-        allowlistedAdmin: isAllowlisted,
-        welcomeEmailSent: emailResult.sent,
-        welcomeEmailStatus: emailResult.status,
-      });
-      finalProfile = updated.profile;
+      const db = getAdminDb();
+      if (db) {
+        await db.collection('users').doc(verified.uid).set(
+          {
+            welcomeEmailSent: emailResult.sent,
+            welcomeEmailStatus: emailResult.status,
+          },
+          { merge: true }
+        );
+        invalidateUserProfileCache(verified.uid);
+        finalProfile = {
+          ...profile,
+          welcomeEmailSent: emailResult.sent,
+          welcomeEmailStatus: emailResult.status,
+        };
+      } else {
+        const updated = await upsertUserOnSignIn({
+          uid: verified.uid,
+          email,
+          displayName,
+          photoURL: verified.picture || null,
+          allowlistedAdmin: isAllowlisted,
+          welcomeEmailSent: emailResult.sent,
+          welcomeEmailStatus: emailResult.status,
+        });
+        finalProfile = updated.profile;
+      }
     }
 
     return NextResponse.json({
       synced: true,
+      persistedToFirestore: isFirebaseAdminConfigured,
       isNewUser: isActualNewUser,
       welcomeEmail: emailResult,
       user: finalProfile,

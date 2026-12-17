@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { orderRequestSchema } from '@/lib/validators';
 import { createEnquiry, getSiteSettings, updateUserSelfProfile } from '@/lib/firebase/repository';
-import { verifySignedInUserFromRequest } from '@/lib/firebase/admin';
+import { isFirebaseAdminConfigured, verifySignedInUserFromRequest } from '@/lib/firebase/admin';
 import { sendAdminFcmPushNotification } from '@/lib/firebase/fcmAdmin';
 import { getAdminNotificationRecipients, sendBulkStudioEmails } from '@/lib/email/welcome';
 
@@ -96,7 +96,10 @@ export async function POST(request: Request) {
       }).catch(() => {});
     }
 
-    return NextResponse.json({ id: created.id, status: created.status }, { status: 201 });
+    return NextResponse.json(
+      { id: created.id, status: created.status, persistedToFirestore: isFirebaseAdminConfigured },
+      { status: 201 }
+    );
   } catch {
     return NextResponse.json({ error: 'Unable to submit enquiry' }, { status: 500 });
   }

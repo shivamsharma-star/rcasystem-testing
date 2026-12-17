@@ -134,11 +134,16 @@ export function WorkshopsExplorer({
           customAnswers,
         }),
       });
-      const json = (await res.json()) as { id?: string; message?: string; error?: string };
+      const json = (await res.json()) as {
+        id?: string;
+        message?: string;
+        error?: string;
+        persistedToFirestore?: boolean;
+      };
       if (!res.ok) {
         setFeedback({ ok: false, text: json.error || 'Unable to submit registration.' });
       } else {
-        if (user?.uid) {
+        if (user?.uid && !json.persistedToFirestore) {
           try {
             await saveWorkshopRegistrationDirectToFirestore({
               id: json.id || `wsreg_${Date.now()}`,

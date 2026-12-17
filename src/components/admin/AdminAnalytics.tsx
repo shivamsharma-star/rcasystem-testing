@@ -3,6 +3,7 @@
 import React from 'react';
 import { Calendar, Inbox, IndianRupee, Layers, Mail, Users, Wallet } from 'lucide-react';
 import type {
+  AdminDashboardCounts,
   ArtworkRecord,
   ContactMessageRecord,
   EnquiryRecord,
@@ -18,6 +19,7 @@ interface AdminAnalyticsProps {
   contactMessages: ContactMessageRecord[];
   artworks: ArtworkRecord[];
   users: UserProfileRecord[];
+  counts?: AdminDashboardCounts;
 }
 
 export function AdminAnalytics({
@@ -27,13 +29,24 @@ export function AdminAnalytics({
   contactMessages,
   artworks,
   users,
+  counts,
 }: AdminAnalyticsProps) {
   const totalRevenue = orders.reduce((s, o) => s + o.paidAmountInr, 0);
   const totalOutstanding = orders.reduce((s, o) => s + o.outstandingInr, 0);
   const totalBooked = orders.reduce((s, o) => s + o.totalInr, 0);
-  const newEnquiries = enquiries.filter((e) => e.status === 'new').length;
-  const newWorkshops = workshopRegistrations.filter((w) => w.status === 'new').length;
-  const newContacts = contactMessages.filter((c) => c.status === 'new').length;
+  const enquiriesTotal = enquiries.length || counts?.enquiriesTotal || 0;
+  const newEnquiries = enquiries.length
+    ? enquiries.filter((e) => e.status === 'new').length
+    : counts?.enquiriesNew || 0;
+  const workshopsTotal = workshopRegistrations.length || counts?.workshopRegistrationsTotal || 0;
+  const newWorkshops = workshopRegistrations.length
+    ? workshopRegistrations.filter((w) => w.status === 'new').length
+    : counts?.workshopRegistrationsNew || 0;
+  const contactsTotal = contactMessages.length || counts?.contactMessagesTotal || 0;
+  const newContacts = contactMessages.length
+    ? contactMessages.filter((c) => c.status === 'new').length
+    : counts?.contactMessagesNew || 0;
+  const usersTotal = users.length || counts?.usersTotal || 0;
 
   const recentOrders = orders.slice(0, 6).reverse();
   const maxOrderVal = Math.max(
@@ -44,31 +57,41 @@ export function AdminAnalytics({
   const activityBreakdown = [
     {
       label: 'Catalogue Order Requests',
-      count: enquiries.filter((e) => e.type === 'order_request').length,
+      count: enquiries.length
+        ? enquiries.filter((e) => e.type === 'order_request').length
+        : counts?.enquiriesOrderRequest || 0,
       color: '#B8963E',
     },
     {
       label: 'Bespoke Consultations',
-      count: enquiries.filter((e) => e.type === 'consultation').length,
+      count: enquiries.length
+        ? enquiries.filter((e) => e.type === 'consultation').length
+        : counts?.enquiriesConsultation || 0,
       color: 'var(--rca-ink)',
     },
     {
       label: 'Workshop Registrations',
-      count: workshopRegistrations.length,
+      count: workshopsTotal,
       color: '#1F6E4A',
     },
     {
       label: 'Contact Messages',
-      count: contactMessages.length,
+      count: contactsTotal,
       color: 'var(--rca-ink-muted)',
     },
   ];
   const maxCount = Math.max(1, ...activityBreakdown.map((t) => t.count));
 
-  const liveCount = artworks.filter((a) => a.status === 'live').length;
-  const soonCount = artworks.filter((a) => a.status === 'coming_soon').length;
-  const draftCount = artworks.filter((a) => a.status === 'draft').length;
-  const totalArts = Math.max(1, artworks.length);
+  const liveCount = artworks.length
+    ? artworks.filter((a) => a.status === 'live').length
+    : counts?.artworksLive || 0;
+  const soonCount = artworks.length
+    ? artworks.filter((a) => a.status === 'coming_soon').length
+    : counts?.artworksComingSoon || 0;
+  const draftCount = artworks.length
+    ? artworks.filter((a) => a.status === 'draft').length
+    : counts?.artworksDraft || 0;
+  const totalArts = Math.max(1, artworks.length || counts?.artworksTotal || 0);
 
   return (
     <div className="space-y-6">
@@ -118,7 +141,7 @@ export function AdminAnalytics({
             </span>
           </div>
           <p className="mt-2 font-display text-3xl sm:text-4xl text-[var(--rca-ink)]">
-            {enquiries.length}
+            {enquiriesTotal}
           </p>
           <p className="mt-1.5 text-xs text-[var(--rca-ink-secondary)]">
             {newEnquiries} new · {orders.length} converted orders
@@ -135,7 +158,7 @@ export function AdminAnalytics({
             </span>
           </div>
           <p className="mt-2 font-display text-3xl sm:text-4xl text-[var(--rca-ink)]">
-            {workshopRegistrations.length}
+            {workshopsTotal}
           </p>
           <p className="mt-1.5 text-xs text-[var(--rca-ink-secondary)]">
             {newWorkshops} awaiting confirmation
@@ -152,7 +175,7 @@ export function AdminAnalytics({
             </span>
           </div>
           <p className="mt-2 font-display text-3xl sm:text-4xl text-[var(--rca-ink)]">
-            {contactMessages.length}
+            {contactsTotal}
           </p>
           <p className="mt-1.5 text-xs text-[var(--rca-ink-secondary)]">
             {newContacts} unread · forwarded to admin email
@@ -169,7 +192,7 @@ export function AdminAnalytics({
             </span>
           </div>
           <p className="mt-2 font-display text-3xl sm:text-4xl text-[var(--rca-ink)]">
-            {users.length}
+            {usersTotal}
           </p>
           <p className="mt-1.5 text-xs text-[var(--rca-ink-secondary)]">
             {liveCount} live catalogue works · {soonCount} coming soon

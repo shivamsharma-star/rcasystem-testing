@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { contactSchema } from '@/lib/validators';
 import { verifyCaptchaChallenge } from '@/lib/captcha';
 import { createContactMessage, getSiteSettings } from '@/lib/firebase/repository';
-import { getAllowlistedAdminEmails, verifySignedInUserFromRequest } from '@/lib/firebase/admin';
+import { getAllowlistedAdminEmails, isFirebaseAdminConfigured, verifySignedInUserFromRequest } from '@/lib/firebase/admin';
 import { sendAdminFcmPushNotification } from '@/lib/firebase/fcmAdmin';
 import { sendBulkStudioEmails } from '@/lib/email/welcome';
 
@@ -92,6 +92,7 @@ export async function POST(request: Request) {
       id: saved.id,
       record: saved,
       emailSent,
+      persistedToFirestore: isFirebaseAdminConfigured,
       message: 'Thank you for writing to Richa Chandrawanshi Arts. Your message has been received and forwarded to the team.',
     });
   } catch {

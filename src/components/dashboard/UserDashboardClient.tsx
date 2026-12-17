@@ -38,6 +38,7 @@ interface DashboardPayload {
   workshopRegistrations: WorkshopRegistrationRecord[];
   orders: OrderWithPayments[];
   favoriteArtworks: ArtworkRecord[];
+  firebaseAdmin?: boolean;
 }
 
 const PAYMENT_STATUS_META: Record<string, { label: string; pill: string }> = {
@@ -130,14 +131,15 @@ export function UserDashboardClient({
   const loadDashboard = useCallback(async () => {
     setFetching(true);
     try {
-      const [apiRes, directFs] = await Promise.all([
-        (async () => {
-          const headers = await getAuthHeaders();
-          const res = await fetch('/api/user/dashboard', { headers, cache: 'no-store' });
-          return res.ok ? ((await res.json()) as DashboardPayload) : null;
-        })(),
-        user?.uid ? fetchUserDashboardFromFirestore(user.uid).catch(() => null) : Promise.resolve(null),
-      ]);
+      const headers = await getAuthHeaders();
+      const res = await fetch('/api/user/dashboard', { headers, cache: 'no-store' });
+      const apiRes = res.ok ? ((await res.json()) as DashboardPayload) : null;
+
+      // Only fall back to client Firestore reads if Admin SDK is unavailable on the server
+      const directFs =
+        user?.uid && (!apiRes || apiRes.firebaseAdmin === false)
+          ? await fetchUserDashboardFromFirestore(user.uid).catch(() => null)
+          : null;
 
       const mergedProfile = directFs?.profile || apiRes?.profile || null;
       const mergedEnquiries =
@@ -148,10 +150,9 @@ export function UserDashboardClient({
         directFs && directFs.workshopRegistrations.length > 0
           ? directFs.workshopRegistrations
           : apiRes?.workshopRegistrations || [];
-      const mergedOrders = mergeOrdersWithPayments(
-        directFs?.orders || [],
-        apiRes?.orders || []
-      );
+      const mergedOrders = directFs
+        ? mergeOrdersWithPayments(directFs.orders || [], apiRes?.orders || [])
+        : apiRes?.orders || [];
       const favIds = new Set(mergedProfile?.favorites || favorites);
       const favArtworks = allArtworks.filter((a) => favIds.has(a.id));
 

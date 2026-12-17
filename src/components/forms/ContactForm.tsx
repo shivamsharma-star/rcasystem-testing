@@ -98,12 +98,13 @@ export function ContactForm({ formFields = DEFAULT_CONTACT_FORM_FIELDS }: Contac
         error?: string;
         id?: string;
         record?: ContactMessageRecord;
+        persistedToFirestore?: boolean;
       };
       if (!res.ok) {
         setFeedback({ ok: false, text: json.error || 'Could not send message.' });
         loadCaptcha();
       } else {
-        if (user?.uid) {
+        if (user?.uid && !json.persistedToFirestore) {
           try {
             await saveContactMessageDirectToFirestore(
               json.record || {

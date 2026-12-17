@@ -8,19 +8,21 @@ import type { NotificationSettings, SiteSettingsHome, UserProfileRecord } from '
 
 interface AdminSettingsNotificationsSectionProps {
   siteSettings: SiteSettingsHome;
+  useDefaultSettingsRule: boolean;
+  onToggleDefaultRule: (enabled: boolean) => void;
   onUpdateSettings: (next: SiteSettingsHome) => void;
-  onSaveSettings: (next: SiteSettingsHome) => Promise<void>;
-  users: UserProfileRecord[];
+  onSaveSettings: (next: SiteSettingsHome, options?: { useDefaultRule?: boolean }) => Promise<void>;
+  adminUsers: UserProfileRecord[];
   actorEmail: string;
   currentUid?: string;
   getAuthHeaders: () => Promise<Record<string, string>>;
   notify: (msg: string) => void;
   setError: (msg: string) => void;
-  refreshOverview: () => Promise<void>;
+  refreshSettings: () => Promise<void>;
 }
 
 const DEFAULT_NOTIF: NotificationSettings = {
-  fcmEnabled: false,
+  fcmEnabled: true,
   notifyOnNewUser: true,
   notifyOnEveryLogin: false,
   notifyOnNewSubmission: true,
@@ -117,32 +119,36 @@ const USER_EMAIL_TOGGLES: ToggleItem[] = [
 
 export function AdminSettingsNotificationsSection({
   siteSettings,
+  useDefaultSettingsRule,
+  onToggleDefaultRule,
   onUpdateSettings,
   onSaveSettings,
-  users,
+  adminUsers,
   actorEmail,
   currentUid,
   getAuthHeaders,
   notify,
   setError,
-  refreshOverview,
+  refreshSettings,
 }: AdminSettingsNotificationsSectionProps) {
   const [saving, setSaving] = useState(false);
   const [registeringFcm, setRegisteringFcm] = useState(false);
   const [browserTokenPreview, setBrowserTokenPreview] = useState<string>('');
 
-  const notif: NotificationSettings = {
-    ...DEFAULT_NOTIF,
-    ...(siteSettings.notificationSettings || {}),
-  };
+  const notif: NotificationSettings = useDefaultSettingsRule
+    ? DEFAULT_NOTIF
+    : {
+        ...DEFAULT_NOTIF,
+        ...(siteSettings.notificationSettings || {}),
+      };
 
-  const adminUsers = users.filter((u) => u.isAdmin || u.role === 'owner' || u.role === 'editor');
   const totalRegisteredTokens = adminUsers.reduce(
     (sum, u) => sum + (Array.isArray(u.fcmTokens) ? u.fcmTokens.length : 0),
     0
   );
 
   const toggleFlag = (key: keyof NotificationSettings) => {
+    if (useDefaultSettingsRule) return;
     const nextVal = !notif[key];
     onUpdateSettings({
       ...siteSettings,
@@ -159,9 +165,10 @@ export function AdminSettingsNotificationsSection({
     try {
       const updatedSettings: SiteSettingsHome = {
         ...siteSettings,
+        useDefaultSettingsRule,
         notificationSettings: notif,
       };
-      await onSaveSettings(updatedSettings);
+      await onSaveSettings(updatedSettings, { useDefaultRule: useDefaultSettingsRule });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not save notification settings');
     } finally {
@@ -183,7 +190,7 @@ export function AdminSettingsNotificationsSection({
       });
 
       if (currentUid) {
-        const currentAdmin = users.find((u) => u.uid === currentUid);
+        const currentAdmin = adminUsers.find((u) => u.uid === currentUid);
         const existingTokens = new Set(currentAdmin?.fcmTokens || []);
         existingTokens.add(token);
         await updateClientUserProfileInFirestore(currentUid, {
@@ -191,15 +198,9 @@ export function AdminSettingsNotificationsSection({
         }).catch(() => {});
       }
 
-      if (!notif.fcmEnabled) {
-        const nextNotif = { ...notif, fcmEnabled: true };
-        const nextSettings = { ...siteSettings, notificationSettings: nextNotif };
-        onUpdateSettings(nextSettings);
-        await onSaveSettings(nextSettings);
-      }
-
-      notify('Push notifications enabled & device FCM token saved for admin alerts.');
-      await refreshOverview();
+      // No autosave to siteSettings; device FCM token is stored only on the admin user doc
+      notify('Device FCM token registered for admin push alerts.');
+      await refreshSettings();
     } catch (err) {
       setError(
         err instanceof Error
@@ -236,7 +237,9 @@ export function AdminSettingsNotificationsSection({
           return (
             <label
               key={item.key}
-              className="flex cursor-pointer items-center justify-between gap-4 py-3.5 first:pt-1 last:pb-1"
+              className={`flex items-center justify-between gap-4 py-3.5 first:pt-1 last:pb-1 ${
+                useDefaultSettingsRule ? 'opacity-70 cursor-not-allowed' : 'cursor-pointer'
+              }`}
             >
               <div>
                 <p className="text-sm font-medium text-[var(--rca-ink)]">{item.title}</p>
@@ -246,8 +249,9 @@ export function AdminSettingsNotificationsSection({
                 type="button"
                 role="switch"
                 aria-checked={checked}
+                disabled={useDefaultSettingsRule}
                 onClick={() => toggleFlag(item.key)}
-                className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors ${
+                className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors disabled:opacity-60 ${
                   checked
                     ? 'border-[var(--rca-gold)] bg-[var(--rca-gold)]'
                     : 'border-[var(--rca-border-strong)] bg-[var(--rca-surface-muted)]'
@@ -268,6 +272,47 @@ export function AdminSettingsNotificationsSection({
 
   return (
     <div className="space-y-6">
+      {/* Default Rule Toggle Banner (Zero Firebase Reads/Writes when ON) */}
+      <div className="rounded-2xl border border-[var(--rca-gold)]/50 bg-[var(--rca-gold-tint)]/35 p-5 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="space-y-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="font-ui text-[10px] uppercase tracking-[0.16em] rounded-full border border-[var(--rca-gold)] bg-[var(--rca-card)] px-2.5 py-0.5 text-[var(--rca-gold-text)] font-semibold">
+              {useDefaultSettingsRule ? 'Default Rule ON · 0 DB Reads' : 'Custom DB Mode · Cached'}
+            </span>
+            <p className="font-display text-xl text-[var(--rca-ink)]">
+              Use Default Hardcoded Settings &amp; Alert Rules
+            </p>
+          </div>
+          <p className="text-xs text-[var(--rca-ink-secondary)] max-w-2xl">
+            {useDefaultSettingsRule
+              ? 'Default Rule is ON: No Firestore queries run for notification preferences, email routing, branding, or form settings. Hardcoded defaults are active. Turn OFF and click Save Settings only if you want custom database overrides.'
+              : 'Custom Mode: Preferences are saved in Firestore (cached 5 min). Switch ON and click Save Settings to restore zero-query hardcoded defaults.'}
+          </p>
+        </div>
+        <div className="flex items-center gap-3 shrink-0">
+          <button
+            type="button"
+            role="switch"
+            aria-checked={useDefaultSettingsRule}
+            onClick={() => onToggleDefaultRule(!useDefaultSettingsRule)}
+            className={`relative inline-flex h-7 w-13 items-center rounded-full border transition-colors ${
+              useDefaultSettingsRule
+                ? 'border-emerald-600 bg-emerald-600'
+                : 'border-[var(--rca-border-strong)] bg-[var(--rca-surface-muted)]'
+            }`}
+          >
+            <span
+              className={`inline-block h-5 w-5 transform rounded-full bg-white shadow transition-transform ${
+                useDefaultSettingsRule ? 'translate-x-7' : 'translate-x-1'
+              }`}
+            />
+          </button>
+          <span className="font-ui text-[11px] uppercase tracking-[0.12em] font-medium text-[var(--rca-ink)]">
+            {useDefaultSettingsRule ? 'ON' : 'OFF'}
+          </span>
+        </div>
+      </div>
+
       {/* Header Banner */}
       <div className="rounded-2xl border border-[var(--rca-border)] bg-[var(--rca-card)] p-6 shadow-xs">
         <div className="flex flex-wrap items-center justify-between gap-4">

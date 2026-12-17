@@ -30,8 +30,14 @@ import {
 
 interface AdminFormBuilderSectionProps {
   siteSettings: SiteSettingsHome;
+  useDefaultSettingsRule: boolean;
+  onToggleDefaultRule: (enabled: boolean) => void;
   saving: boolean;
-  onSaveSettings: (nextSettings: SiteSettingsHome, msg: string) => Promise<void>;
+  onSaveSettings: (
+    nextSettings: SiteSettingsHome,
+    msg: string,
+    options?: { useDefaultRule?: boolean }
+  ) => Promise<void>;
   initialTarget?: RuntimeFormTarget;
 }
 
@@ -72,6 +78,8 @@ const FIELD_TYPE_OPTIONS: { value: RuntimeFieldType; label: string }[] = [
 
 export function AdminFormBuilderSection({
   siteSettings,
+  useDefaultSettingsRule,
+  onToggleDefaultRule,
   saving,
   onSaveSettings,
   initialTarget = 'workshop',
@@ -155,6 +163,7 @@ export function AdminFormBuilderSection({
 
     const nextSettings: SiteSettingsHome = {
       ...siteSettings,
+      useDefaultSettingsRule,
       workshopFormFields: nextWorkshop,
       enquiryFormFields: nextEnquiry,
       contactFormFields: nextContact,
@@ -163,7 +172,10 @@ export function AdminFormBuilderSection({
 
     await onSaveSettings(
       nextSettings,
-      `Saved ${TARGET_META[target].title} & runtime form attributes.`
+      useDefaultSettingsRule
+        ? 'Default Rule enabled (using hardcoded form fields with 0 Firebase reads).'
+        : `Saved ${TARGET_META[target].title} & runtime form attributes.`,
+      { useDefaultRule: useDefaultSettingsRule }
     );
   };
 
@@ -171,6 +183,40 @@ export function AdminFormBuilderSection({
 
   return (
     <div className="space-y-6">
+      {/* Default Rule Toggle */}
+      <div className="rounded-2xl border border-[var(--rca-gold)]/50 bg-[var(--rca-gold-tint)]/35 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="space-y-1">
+          <div className="flex items-center gap-2">
+            <span className="font-ui text-[10px] uppercase tracking-[0.16em] rounded-full border border-[var(--rca-gold)] bg-[var(--rca-card)] px-2.5 py-0.5 text-[var(--rca-gold-text)] font-semibold">
+              {useDefaultSettingsRule ? 'Default Rule ON · 0 DB Reads' : 'Custom DB Mode'}
+            </span>
+            <p className="font-display text-lg text-[var(--rca-ink)]">
+              Default Hardcoded Form Fields
+            </p>
+          </div>
+          <p className="text-xs text-[var(--rca-ink-secondary)]">
+            When ON, forms use built-in defaults without querying Firestore. Turn OFF and click Save to store custom fields in Firebase.
+          </p>
+        </div>
+        <button
+          type="button"
+          role="switch"
+          aria-checked={useDefaultSettingsRule}
+          onClick={() => onToggleDefaultRule(!useDefaultSettingsRule)}
+          className={`relative inline-flex h-7 w-13 shrink-0 items-center rounded-full border transition-colors ${
+            useDefaultSettingsRule
+              ? 'border-emerald-600 bg-emerald-600'
+              : 'border-[var(--rca-border-strong)] bg-[var(--rca-surface-muted)]'
+          }`}
+        >
+          <span
+            className={`inline-block h-5 w-5 transform rounded-full bg-white shadow transition-transform ${
+              useDefaultSettingsRule ? 'translate-x-7' : 'translate-x-1'
+            }`}
+          />
+        </button>
+      </div>
+
       {/* Top Form Selector + Save */}
       <div className="border border-[var(--rca-border)] bg-[var(--rca-card)] p-5 sm:p-6 space-y-5">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-[var(--rca-border)] pb-4">

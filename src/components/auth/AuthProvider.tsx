@@ -118,7 +118,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   );
 
   const syncRole = useCallback(
-    async (firebaseUser: User | null, explicitDriveToken?: string | null) => {
+    async (
+      firebaseUser: User | null,
+      explicitDriveToken?: string | null,
+      options?: { force?: boolean }
+    ) => {
       if (!firebaseUser) {
         setRole('customer');
         setProfile(null);
@@ -128,33 +132,35 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       if (activeDriveToken) {
         setDriveAccessToken(activeDriveToken);
       }
-      try {
-        // 1. Always sync user document directly into Cloud Firestore `users/{uid}`
-        let clientSync: { profile: UserProfileRecord; isNewUser: boolean } | null = null;
+
+      // Session cache: avoid repeating Firestore user read/write on every page reload
+      const sessionKey = `rca_session_profile_${firebaseUser.uid}`;
+      if (!options?.force && typeof window !== 'undefined') {
         try {
-          clientSync = await syncSignedInUserToFirestore(firebaseUser);
-          if (clientSync?.profile) {
-            setProfile(clientSync.profile);
-            if (Array.isArray(clientSync.profile.favorites) && clientSync.profile.favorites.length > 0) {
-              setFavoritesSynced(clientSync.profile.favorites);
-            } else if (clientSync.isNewUser && favoritesRef.current.length > 0) {
-              const guestFavs = favoritesRef.current;
-              updateClientUserProfileInFirestore(firebaseUser.uid, { favorites: guestFavs }).catch(() => {});
-            }
-            if (clientSync.profile.isAdmin) {
-              setRole('owner');
+          const cachedRaw = window.sessionStorage.getItem(sessionKey);
+          if (cachedRaw) {
+            const cached = JSON.parse(cachedRaw) as {
+              profile: UserProfileRecord;
+              expiresAt: number;
+            };
+            if (cached?.profile && cached.expiresAt > Date.now()) {
+              setProfile(cached.profile);
+              if (Array.isArray(cached.profile.favorites) && cached.profile.favorites.length > 0) {
+                setFavoritesSynced(cached.profile.favorites);
+              }
+              setRole(cached.profile.isAdmin ? 'owner' : 'customer');
+              return;
             }
           }
-        } catch (fsErr) {
-          console.warn('Direct Firestore users/{uid} sync warning:', fsErr);
-        }
+        } catch {}
+      }
 
-        // 2. Also notify server API (triggers welcome email + Admin SDK sync + FCM alert)
+      try {
+        // 1. Sync via server API first (handles Admin SDK Firestore sync + welcome email + FCM)
         const token = await firebaseUser.getIdToken();
         const googleName =
           firebaseUser.displayName ||
           firebaseUser.providerData?.find((p) => p?.displayName)?.displayName ||
-          clientSync?.profile.displayName ||
           '';
         const syncRes = await fetch('/api/auth/sync-user', {
           method: 'POST',
@@ -163,45 +169,76 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             'Content-Type': 'application/json',
           },
           body: JSON.stringify({
-            isNewClientUser: clientSync?.isNewUser || false,
-            clientWelcomeEmailSent: clientSync?.profile.welcomeEmailSent ?? false,
             displayName: googleName,
           }),
         });
 
-        let resolvedAdmin = Boolean(clientSync?.profile.isAdmin);
+        let resolvedAdmin = false;
+        let finalUserProfile: UserProfileRecord | null = null;
+        let persistedOnServer = false;
+
         if (syncRes.ok) {
           const syncData = (await syncRes.json()) as {
             synced?: boolean;
+            persistedToFirestore?: boolean;
             welcomeEmail?: { sent: boolean; status: string } | null;
             user?: UserProfileRecord;
           };
-          if (syncData.welcomeEmail?.sent) {
-            await updateClientUserProfileInFirestore(firebaseUser.uid, {
-              welcomeEmailSent: true,
-              welcomeEmailStatus: syncData.welcomeEmail.status,
-            }).catch(() => {});
-          }
+          persistedOnServer = Boolean(syncData.persistedToFirestore);
           if (syncData.synced && syncData.user) {
-            resolvedAdmin = Boolean(clientSync?.profile.isAdmin || syncData.user.isAdmin);
-            const serverFavs = Array.isArray(syncData.user.favorites) ? syncData.user.favorites : [];
-            const clientFavs = Array.isArray(clientSync?.profile.favorites) ? clientSync.profile.favorites : [];
-            const authoritativeFavs =
-              clientFavs.length > 0
-                ? clientFavs
-                : serverFavs.length > 0
-                ? serverFavs
-                : favoritesRef.current;
+            finalUserProfile = syncData.user;
+            resolvedAdmin = Boolean(syncData.user.isAdmin);
+          }
+        }
 
-            if (authoritativeFavs.length > 0) {
-              setFavoritesSynced(authoritativeFavs);
+        // 2. Only fall back to direct client Firestore sync if server Admin SDK is not configured
+        if (!persistedOnServer) {
+          try {
+            const clientSync = await syncSignedInUserToFirestore(firebaseUser);
+            if (clientSync?.profile) {
+              resolvedAdmin = Boolean(resolvedAdmin || clientSync.profile.isAdmin);
+              finalUserProfile = {
+                ...(finalUserProfile || {}),
+                ...clientSync.profile,
+                isAdmin: resolvedAdmin,
+              };
             }
-            setProfile((prev) => ({
-              ...syncData.user!,
-              ...prev,
-              favorites: authoritativeFavs,
-              isAdmin: resolvedAdmin,
-            }));
+          } catch (fsErr) {
+            console.warn('Direct Firestore users/{uid} sync warning:', fsErr);
+          }
+        }
+
+        if (finalUserProfile) {
+          const serverFavs = Array.isArray(finalUserProfile.favorites)
+            ? finalUserProfile.favorites
+            : [];
+          const authoritativeFavs =
+            serverFavs.length > 0 ? serverFavs : favoritesRef.current;
+
+          if (authoritativeFavs.length > 0) {
+            setFavoritesSynced(authoritativeFavs);
+            if (serverFavs.length === 0 && !persistedOnServer) {
+              updateClientUserProfileInFirestore(firebaseUser.uid, {
+                favorites: authoritativeFavs,
+              }).catch(() => {});
+            }
+          }
+          const mergedProfile: UserProfileRecord = {
+            ...finalUserProfile,
+            favorites: authoritativeFavs,
+            isAdmin: resolvedAdmin,
+          };
+          setProfile(mergedProfile);
+          if (typeof window !== 'undefined') {
+            try {
+              window.sessionStorage.setItem(
+                sessionKey,
+                JSON.stringify({
+                  profile: mergedProfile,
+                  expiresAt: Date.now() + 10 * 60_000,
+                })
+              );
+            } catch {}
           }
         }
 
@@ -213,7 +250,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           setRole('owner');
           return;
         }
-        if (clientSync?.profile) {
+        if (finalUserProfile) {
           setRole('customer');
           return;
         }
@@ -243,7 +280,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setRole('customer');
       }
     },
-    [syncDriveTokenToServerIfAdmin]
+    [setFavoritesSynced, syncDriveTokenToServerIfAdmin]
   );
 
   useEffect(() => {
@@ -291,7 +328,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     if (token) {
       setDriveAccessToken(token);
     }
-    await syncRole(cred.user, token);
+    await syncRole(cred.user, token, { force: true });
   }, [syncRole]);
 
   const connectDriveWithGoogle = useCallback(async () => {
@@ -310,7 +347,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const signInWithOneTap = useCallback(
     async (credential: string) => {
       const cred = await signInWithGoogleOneTapToken(credential);
-      await syncRole(cred.user);
+      await syncRole(cred.user, undefined, { force: true });
     },
     [syncRole]
   );
@@ -358,9 +395,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setProfile((prev) => (prev ? { ...prev, favorites: nextFavorites } : prev));
 
       if (user || previewStaffEmail) {
-        if (user) {
-          updateClientUserProfileInFirestore(user.uid, { favorites: nextFavorites }).catch(() => {});
-        }
         try {
           const headers = await getAuthHeaders();
           const res = await fetch('/api/user/dashboard', {
@@ -376,9 +410,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
                 setFavoritesSynced(json.profile.favorites);
               }
             }
+          } else if (user) {
+            await updateClientUserProfileInFirestore(user.uid, { favorites: nextFavorites }).catch(
+              () => {}
+            );
           }
         } catch {
-          // Keep optimistic local favorite state
+          if (user) {
+            await updateClientUserProfileInFirestore(user.uid, { favorites: nextFavorites }).catch(
+              () => {}
+            );
+          }
         }
       }
     },
@@ -387,10 +429,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const refreshProfile = useCallback(async () => {
     if (!user) return;
-    await syncRole(user);
+    await syncRole(user, undefined, { force: true });
   }, [user, syncRole]);
 
   const logout = useCallback(async () => {
+    const uid = user?.uid;
     await signOutUser();
     setUser(null);
     setProfile(null);
@@ -399,8 +442,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setRole('customer');
     if (typeof window !== 'undefined') {
       window.localStorage.removeItem('rca_preview_staff_email');
+      if (uid) {
+        window.sessionStorage.removeItem(`rca_session_profile_${uid}`);
+      }
     }
-  }, []);
+  }, [user?.uid]);
 
   const isAdmin = Boolean(
     profile?.isAdmin || role === 'owner' || role === 'editor' || previewStaffEmail

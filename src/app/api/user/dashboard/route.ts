@@ -2,9 +2,9 @@ import { NextResponse } from 'next/server';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
-import { verifySignedInUserFromRequest } from '@/lib/firebase/admin';
+import { isFirebaseAdminConfigured, verifySignedInUserFromRequest } from '@/lib/firebase/admin';
 import {
-  getAllCatalogueData,
+  getArtworksByIds,
   getUserProfile,
   listEnquiriesForUser,
   listOrderPayments,
@@ -19,23 +19,22 @@ export async function GET(request: Request) {
     return NextResponse.json({ error: 'Sign in required' }, { status: 401 });
   }
 
-  const [profile, enquiries, workshopRegistrations, orders, catalogue] = await Promise.all([
+  const [profile, enquiries, workshopRegistrations, orders] = await Promise.all([
     getUserProfile(actor.uid),
     listEnquiriesForUser(actor.uid, actor.email),
     listWorkshopRegistrationsForUser(actor.uid, actor.email),
     listOrdersForUser(actor.uid, actor.email),
-    getAllCatalogueData(false),
   ]);
 
-  const ordersWithPayments = await Promise.all(
-    orders.map(async (order) => ({
-      ...order,
-      payments: await listOrderPayments(order.id),
-    }))
-  );
-
-  const favIds = new Set(profile?.favorites || []);
-  const favoriteArtworks = catalogue.artworks.filter((a) => favIds.has(a.id));
+  const [ordersWithPayments, favoriteArtworks] = await Promise.all([
+    Promise.all(
+      orders.map(async (order) => ({
+        ...order,
+        payments: await listOrderPayments(order.id),
+      }))
+    ),
+    getArtworksByIds(profile?.favorites || []),
+  ]);
 
   return NextResponse.json(
     {
@@ -44,6 +43,7 @@ export async function GET(request: Request) {
       workshopRegistrations,
       orders: ordersWithPayments,
       favoriteArtworks,
+      firebaseAdmin: isFirebaseAdminConfigured,
     },
     {
       headers: {

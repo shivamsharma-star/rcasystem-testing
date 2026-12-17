@@ -159,7 +159,12 @@ export async function updateClientUserProfileInFirestore(
 export async function saveEnquiryDirectToFirestore(enquiry: EnquiryRecord): Promise<void> {
   const db = getFirebaseDb();
   if (!db) return;
-  await setDoc(doc(db, 'enquiries', enquiry.id), stripUndefinedDeep(enquiry));
+  const clean = stripUndefinedDeep(enquiry) as unknown as Record<string, unknown>;
+  if (clean.userId) {
+    delete clean.customerName;
+    delete clean.email;
+  }
+  await setDoc(doc(db, 'enquiries', enquiry.id), clean);
 }
 
 export async function saveWorkshopRegistrationDirectToFirestore(
@@ -167,7 +172,12 @@ export async function saveWorkshopRegistrationDirectToFirestore(
 ): Promise<void> {
   const db = getFirebaseDb();
   if (!db) return;
-  await setDoc(doc(db, 'workshopRegistrations', reg.id), stripUndefinedDeep(reg));
+  const clean = stripUndefinedDeep(reg) as unknown as Record<string, unknown>;
+  if (clean.userId) {
+    delete clean.customerName;
+    delete clean.email;
+  }
+  await setDoc(doc(db, 'workshopRegistrations', reg.id), clean);
 }
 
 export async function saveContactMessageDirectToFirestore(
@@ -175,7 +185,12 @@ export async function saveContactMessageDirectToFirestore(
 ): Promise<void> {
   const db = getFirebaseDb();
   if (!db) return;
-  await setDoc(doc(db, 'contactMessages', msg.id), stripUndefinedDeep(msg));
+  const clean = stripUndefinedDeep(msg) as unknown as Record<string, unknown>;
+  if (clean.userId) {
+    delete clean.customerName;
+    delete clean.email;
+  }
+  await setDoc(doc(db, 'contactMessages', msg.id), clean);
 }
 
 export async function fetchUserDashboardFromFirestore(

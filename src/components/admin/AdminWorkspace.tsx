@@ -73,7 +73,9 @@ import {
   updateUserAdminDirectToFirestore,
   updateWorkshopRegistrationDirectToFirestore,
 } from '@/lib/firebase/clientSync';
+import { SEED_SITE_SETTINGS, SEED_WORKSHOP_CONFIG } from '@/data/seed';
 import type {
+  AdminDashboardCounts,
   ArtworkRecord,
   AuditEntry,
   CityRecord,
@@ -135,6 +137,8 @@ interface OverviewPayload {
     razorpay: boolean;
     mailer: boolean;
   };
+  useDefaultSettingsRule?: boolean;
+  counts?: AdminDashboardCounts;
   catalogue: {
     groups: GroupRecord[];
     themes: ThemeRecord[];
@@ -155,7 +159,67 @@ interface OverviewPayload {
   enquiries: EnquiryRecord[];
   orders: OrderWithExtras[];
   users?: UserProfileRecord[];
+  adminUsers?: UserProfileRecord[];
   mediaAssets?: MediaAssetRecord[];
+}
+
+type AdminSectionKey =
+  | 'dashboard'
+  | 'enquiries'
+  | 'workshop-registrations'
+  | 'contact-messages'
+  | 'orders'
+  | 'catalogue'
+  | 'journal'
+  | 'workshops'
+  | 'users'
+  | 'settings'
+  | 'media-assets';
+
+const TAB_REQUIRED_SECTIONS: Record<AdminTab, AdminSectionKey[]> = {
+  dashboard: ['dashboard'],
+  enquiries: ['enquiries'],
+  workshop_registrations: ['workshop-registrations'],
+  contact_messages: ['contact-messages'],
+  orders: ['orders'],
+  catalogue: ['catalogue'],
+  journal: ['journal'],
+  workshops: ['workshops'],
+  form_builder: ['settings'],
+  users: ['users'],
+  email_users: ['users'],
+  hero_reels: ['settings', 'media-assets'],
+  settings: ['settings'],
+  launch: ['catalogue'],
+};
+
+function createEmptyOverviewPayload(actorEmail: string): OverviewPayload {
+  return {
+    actor: { email: actorEmail, role: 'owner' },
+    useDefaultSettingsRule: true,
+    catalogue: {
+      groups: [],
+      themes: [],
+      artworks: [],
+      sizes: [],
+      customCategories: [],
+      subtypes: [],
+    },
+    workshops: {
+      config: structuredClone(SEED_WORKSHOP_CONFIG),
+      cities: [],
+      events: [],
+    },
+    workshopRegistrations: [],
+    contactMessages: [],
+    journal: [],
+    siteSettings: structuredClone(SEED_SITE_SETTINGS),
+    enquiries: [],
+    orders: [],
+    users: [],
+    adminUsers: [],
+    mediaAssets: [],
+  };
 }
 
 function computeTimeMatchSummary(
@@ -316,219 +380,220 @@ export function AdminWorkspace() {
   const [sendingEmail, setSendingEmail] = useState(false);
 
   const isAuthorizedStaff = isAdmin && (Boolean(user) || Boolean(previewStaffEmail));
+  const loadedSectionsRef = useRef<Set<AdminSectionKey>>(new Set());
+  const dataRef = useRef<OverviewPayload | null>(null);
+  dataRef.current = data;
 
-  const loadOverview = useCallback(async () => {
-    setFetching(true);
-    setError(null);
-    try {
-      const headers = await getAuthHeaders();
-      const res = await fetch('/api/admin/overview', { headers, cache: 'no-store' });
-      if (!res.ok) {
-        const j = (await res.json()) as { error?: string };
-        setError(j.error || 'Unable to load admin dashboard.');
-      } else {
-        const payload = (await res.json()) as OverviewPayload;
-        if (user && !payload.integrations?.firebaseAdmin) {
-          const [
-            fsSeedState,
-            fsUsers,
-            fsEnquiries,
-            fsWsRegs,
-            fsContacts,
-            fsOrders,
-            fsSubtypes,
-            fsGroups,
-            fsThemes,
-            fsArtworks,
-            fsCustomCats,
-            fsSizes,
-            fsJournal,
-            fsSiteSettings,
-            fsMediaAssets,
-            fsWsEvents,
-            fsCities,
-            fsWsConfig,
-          ] = await Promise.all([
-            fetchDocDirectFromFirestore<{ seededAt?: string }>('integrations', 'seedState'),
-            listAllUsersFromFirestore(),
-            listAllEnquiriesFromFirestore(),
-            listAllWorkshopRegistrationsFromFirestore(),
-            listAllContactMessagesFromFirestore(),
-            listAllOrdersFromFirestore(),
-            listCollectionDirectFromFirestore<SubtypeRecord>('subtypes'),
+  const mergeClientFallbackForSection = useCallback(
+    async (
+      section: AdminSectionKey,
+      incoming: Partial<OverviewPayload>,
+      firebaseAdminConfigured: boolean
+    ): Promise<Partial<OverviewPayload>> => {
+      if (!user || firebaseAdminConfigured) return incoming;
+      if (section === 'enquiries') {
+        const fsEnquiries = await listAllEnquiriesFromFirestore();
+        if (fsEnquiries && fsEnquiries.length > 0) {
+          return { enquiries: fsEnquiries };
+        }
+      } else if (section === 'workshop-registrations') {
+        const [fsWsRegs, fsWsEvents] = await Promise.all([
+          listAllWorkshopRegistrationsFromFirestore(),
+          listCollectionDirectFromFirestore<WorkshopEventRecord>('workshopEvents'),
+        ]);
+        return {
+          ...(fsWsRegs && fsWsRegs.length > 0 ? { workshopRegistrations: fsWsRegs } : {}),
+          ...(fsWsEvents
+            ? {
+                workshops: {
+                  ...(incoming.workshops || dataRef.current?.workshops || {
+                    config: structuredClone(SEED_WORKSHOP_CONFIG),
+                    events: [],
+                  }),
+                  events: fsWsEvents.sort((a, b) => a.date.localeCompare(b.date)),
+                },
+              }
+            : {}),
+        };
+      } else if (section === 'contact-messages') {
+        const fsContacts = await listAllContactMessagesFromFirestore();
+        if (fsContacts && fsContacts.length > 0) {
+          return { contactMessages: fsContacts };
+        }
+      } else if (section === 'orders') {
+        const fsOrders = await listAllOrdersFromFirestore();
+        if (fsOrders && fsOrders.length > 0) {
+          const withPays = await Promise.all(
+            fsOrders.map(async (fo) => ({
+              ...fo,
+              payments: await listOrderPaymentsFromFirestore(fo.id),
+              audit: [],
+            }))
+          );
+          return { orders: withPays };
+        }
+      } else if (section === 'catalogue') {
+        const [fsGroups, fsThemes, fsArtworks, fsCustomCats, fsSubtypes, fsSizes] =
+          await Promise.all([
             listCollectionDirectFromFirestore<GroupRecord>('groups'),
             listCollectionDirectFromFirestore<ThemeRecord>('themes'),
             listCollectionDirectFromFirestore<ArtworkRecord>('artworks'),
             listCollectionDirectFromFirestore<CustomCategoryRecord>('customCategories'),
+            listCollectionDirectFromFirestore<SubtypeRecord>('subtypes'),
             listCollectionDirectFromFirestore<MasterSize>('sizes'),
-            listCollectionDirectFromFirestore<JournalPostRecord>('journal'),
-            fetchDocDirectFromFirestore<SiteSettingsHome>('siteSettings', 'home'),
-            listCollectionDirectFromFirestore<MediaAssetRecord>('mediaAssets'),
-            listCollectionDirectFromFirestore<WorkshopEventRecord>('workshopEvents'),
-            listCollectionDirectFromFirestore<CityRecord>('cities'),
-            fetchDocDirectFromFirestore<WorkshopConfig>('workshops', 'config'),
           ]);
-
-          const isSeeded = Boolean(fsSeedState?.seededAt);
-          const pickOrMerge = <T extends { id: string }>(base: T[], incoming: T[] | null) => {
-            if (!incoming) return base;
-            if (isSeeded) return incoming;
-            if (incoming.length === 0) return base;
-            const map = new Map<string, T>();
-            for (const x of base) map.set(x.id, x);
-            for (const x of incoming) map.set(x.id, x);
-            return Array.from(map.values());
+        const baseCat = incoming.catalogue || dataRef.current?.catalogue;
+        if (baseCat) {
+          return {
+            catalogue: {
+              groups: fsGroups && fsGroups.length > 0 ? fsGroups.sort((a, b) => a.order - b.order) : baseCat.groups,
+              themes: fsThemes && fsThemes.length > 0 ? fsThemes.sort((a, b) => a.order - b.order) : baseCat.themes,
+              artworks: fsArtworks && fsArtworks.length > 0 ? fsArtworks.sort((a, b) => a.featuredOrder - b.featuredOrder) : baseCat.artworks,
+              sizes: fsSizes && fsSizes.length > 0 ? fsSizes.sort((a, b) => a.slotIndex - b.slotIndex) : baseCat.sizes,
+              customCategories: fsCustomCats && fsCustomCats.length > 0 ? fsCustomCats.sort((a, b) => a.order - b.order) : baseCat.customCategories,
+              subtypes: fsSubtypes && fsSubtypes.length > 0 ? fsSubtypes.sort((a, b) => a.order - b.order) : baseCat.subtypes,
+            },
           };
-
-          payload.catalogue.groups = pickOrMerge(payload.catalogue.groups, fsGroups).sort(
-            (a, b) => (a.order ?? 999) - (b.order ?? 999)
-          );
-          payload.catalogue.themes = pickOrMerge(payload.catalogue.themes, fsThemes).sort(
-            (a, b) => (a.order ?? 999) - (b.order ?? 999)
-          );
-          payload.catalogue.artworks = pickOrMerge(
-            payload.catalogue.artworks,
-            fsArtworks
-          ).sort((a, b) => (a.featuredOrder ?? 999) - (b.featuredOrder ?? 999));
-          payload.catalogue.subtypes = pickOrMerge(
-            payload.catalogue.subtypes || [],
-            fsSubtypes
-          ).sort((a, b) => (a.order ?? 999) - (b.order ?? 999));
-          payload.catalogue.customCategories = pickOrMerge(
-            payload.catalogue.customCategories || [],
-            fsCustomCats
-          ).sort((a, b) => (a.order ?? 999) - (b.order ?? 999));
-          if (fsSizes && fsSizes.length > 0) {
-            payload.catalogue.sizes = pickOrMerge(payload.catalogue.sizes, fsSizes).sort(
-              (a, b) => (a.slotIndex ?? 999) - (b.slotIndex ?? 999)
-            );
-          }
-
-          if (fsJournal) {
-            payload.journal = pickOrMerge(payload.journal, fsJournal).sort((a, b) =>
-              (b.publishedAt || '').localeCompare(a.publishedAt || '')
-            );
-          }
+        }
+      } else if (section === 'journal') {
+        const fsJournal = await listCollectionDirectFromFirestore<JournalPostRecord>('journal');
+        if (fsJournal && fsJournal.length > 0) {
+          return { journal: fsJournal.sort((a, b) => b.publishedAt.localeCompare(a.publishedAt)) };
+        }
+      } else if (section === 'workshops') {
+        const [fsWsConfig, fsWsEvents, fsCities] = await Promise.all([
+          fetchDocDirectFromFirestore<WorkshopConfig>('workshops', 'config'),
+          listCollectionDirectFromFirestore<WorkshopEventRecord>('workshopEvents'),
+          listCollectionDirectFromFirestore<CityRecord>('cities'),
+        ]);
+        const baseWs = incoming.workshops || dataRef.current?.workshops;
+        if (baseWs) {
+          return {
+            workshops: {
+              config: fsWsConfig ? { ...baseWs.config, ...fsWsConfig } : baseWs.config,
+              events: fsWsEvents && fsWsEvents.length > 0 ? fsWsEvents.sort((a, b) => a.date.localeCompare(b.date)) : baseWs.events,
+              cities: fsCities && fsCities.length > 0 ? fsCities : baseWs.cities,
+            },
+          };
+        }
+      } else if (section === 'users') {
+        const fsUsers = await listAllUsersFromFirestore();
+        if (fsUsers && fsUsers.length > 0) {
+          return { users: fsUsers };
+        }
+      } else if (section === 'settings') {
+        // Respect Default Rule: only read siteSettings/home from client Firestore if Default Rule is OFF
+        if (incoming.useDefaultSettingsRule === false) {
+          const fsSiteSettings = await fetchDocDirectFromFirestore<SiteSettingsHome>('siteSettings', 'home');
           if (fsSiteSettings) {
-            payload.siteSettings = { ...payload.siteSettings, ...fsSiteSettings };
-          }
-          if (fsMediaAssets && fsMediaAssets.length > 0) {
-            payload.mediaAssets = pickOrMerge(payload.mediaAssets || [], fsMediaAssets).sort(
-              (a, b) => (b.createdAt || '').localeCompare(a.createdAt || '')
-            );
-          }
-
-          if (fsWsConfig) {
-            payload.workshops.config = { ...payload.workshops.config, ...fsWsConfig };
-          }
-          if (fsWsEvents) {
-            payload.workshops.events = pickOrMerge(
-              payload.workshops.events,
-              fsWsEvents
-            ).sort((a, b) => a.date.localeCompare(b.date));
-          }
-          if (fsCities) {
-            payload.workshops.cities = pickOrMerge(
-              payload.workshops.cities || [],
-              fsCities
-            );
-          }
-
-          if (fsUsers && fsUsers.length > 0) {
-            const userMap = new Map<string, UserProfileRecord>();
-            for (const u of payload.users || []) userMap.set(u.uid, u);
-            for (const u of fsUsers) {
-              const prev = userMap.get(u.uid);
-              userMap.set(u.uid, prev ? { ...prev, ...u, isAdmin: prev.isAdmin || u.isAdmin } : u);
-            }
-            payload.users = Array.from(userMap.values()).sort((a, b) =>
-              (b.lastLoginAt || '').localeCompare(a.lastLoginAt || '')
-            );
-          }
-
-          if (fsEnquiries && fsEnquiries.length > 0) {
-            const rank: Record<EnquiryRecord['status'], number> = {
-              new: 1,
-              in_review: 2,
-              archived: 3,
-              converted_to_order: 4,
+            return {
+              ...incoming,
+              siteSettings: { ...(incoming.siteSettings || SEED_SITE_SETTINGS), ...fsSiteSettings },
             };
-            const enqMap = new Map<string, EnquiryRecord>();
-            for (const e of fsEnquiries) enqMap.set(e.id, e);
-            for (const localE of payload.enquiries || []) {
-              const fsE = enqMap.get(localE.id);
-              if (!fsE || rank[localE.status] >= rank[fsE.status]) {
-                enqMap.set(localE.id, {
-                  ...(fsE || localE),
-                  ...localE,
-                  linkedOrderRef: localE.linkedOrderRef || fsE?.linkedOrderRef,
-                });
-              }
-            }
-            payload.enquiries = Array.from(enqMap.values()).sort((a, b) =>
-              (b.createdAt || '').localeCompare(a.createdAt || '')
-            );
-          }
-
-          if (fsWsRegs && fsWsRegs.length > 0) {
-            const wsMap = new Map<string, WorkshopRegistrationRecord>();
-            for (const w of fsWsRegs) wsMap.set(w.id, w);
-            for (const w of payload.workshopRegistrations || []) {
-              if (!wsMap.has(w.id)) wsMap.set(w.id, w);
-            }
-            payload.workshopRegistrations = Array.from(wsMap.values()).sort((a, b) =>
-              (b.createdAt || '').localeCompare(a.createdAt || '')
-            );
-          }
-
-          if (fsContacts && fsContacts.length > 0) {
-            const cmMap = new Map<string, ContactMessageRecord>();
-            for (const c of fsContacts) cmMap.set(c.id, c);
-            for (const c of payload.contactMessages || []) {
-              if (!cmMap.has(c.id)) cmMap.set(c.id, c);
-            }
-            payload.contactMessages = Array.from(cmMap.values()).sort((a, b) =>
-              (b.createdAt || '').localeCompare(a.createdAt || '')
-            );
-          }
-
-          if (fsOrders && fsOrders.length > 0) {
-            const ordMap = new Map<string, OrderWithExtras>();
-            for (const o of payload.orders) ordMap.set(o.id, o);
-            for (const fo of fsOrders) {
-              const prev = ordMap.get(fo.id);
-              const fsPays = await listOrderPaymentsFromFirestore(fo.id);
-              const payMap = new Map<string, PaymentRecord>();
-              for (const p of prev?.payments || []) payMap.set(p.id, p);
-              for (const p of fsPays) payMap.set(p.id, p);
-              ordMap.set(fo.id, {
-                ...(prev || { audit: [] }),
-                ...fo,
-                payments: Array.from(payMap.values()).sort((a, b) =>
-                  (b.createdAt || '').localeCompare(a.createdAt || '')
-                ),
-                audit: prev?.audit || [],
-              });
-            }
-            payload.orders = Array.from(ordMap.values()).sort((a, b) =>
-              (b.createdAt || '').localeCompare(a.createdAt || '')
-            );
           }
         }
-        setData(payload);
+      } else if (section === 'media-assets') {
+        const fsMediaAssets = await listCollectionDirectFromFirestore<MediaAssetRecord>('mediaAssets');
+        if (fsMediaAssets && fsMediaAssets.length > 0) {
+          return {
+            ...incoming,
+            mediaAssets: fsMediaAssets.sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
+          };
+        }
       }
-    } catch {
-      setError('Network error loading admin dashboard.');
-    } finally {
-      setFetching(false);
-    }
-  }, [getAuthHeaders, user]);
+      return incoming;
+    },
+    [user]
+  );
 
+  const loadSections = useCallback(
+    async (sections: AdminSectionKey[], force = false) => {
+      const toFetch = force
+        ? sections
+        : sections.filter((s) => !loadedSectionsRef.current.has(s));
+      if (toFetch.length === 0) return;
+
+      setFetching(true);
+      setError(null);
+      try {
+        const headers = await getAuthHeaders();
+        const results = await Promise.all(
+          toFetch.map(async (sec) => {
+            const res = await fetch(`/api/admin/${sec}`, { headers, cache: 'no-store' });
+            if (!res.ok) {
+              const j = (await res.json().catch(() => ({}))) as { error?: string };
+              throw new Error(j.error || `Unable to load ${sec}`);
+            }
+            const json = (await res.json()) as Partial<OverviewPayload> & {
+              googleDrive?: boolean;
+              workshopEvents?: WorkshopEventRecord[];
+            };
+            const fbConfigured = Boolean(
+              json.integrations?.firebaseAdmin ?? dataRef.current?.integrations?.firebaseAdmin
+            );
+            const merged = await mergeClientFallbackForSection(sec, json, fbConfigured);
+            return { sec, payload: merged, raw: json };
+          })
+        );
+
+        setData((prev) => {
+          let next: OverviewPayload = prev
+            ? { ...prev }
+            : createEmptyOverviewPayload(previewStaffEmail || user?.email || '');
+          for (const { sec, payload, raw } of results) {
+            loadedSectionsRef.current.add(sec);
+            if (payload.actor) next.actor = payload.actor;
+            if (payload.integrations) next.integrations = payload.integrations;
+            if (typeof payload.useDefaultSettingsRule === 'boolean') {
+              next.useDefaultSettingsRule = payload.useDefaultSettingsRule;
+            }
+            if (payload.counts) next.counts = payload.counts;
+            if (payload.catalogue) next.catalogue = payload.catalogue;
+            if (payload.workshops) next.workshops = payload.workshops;
+            if (payload.workshopRegistrations) {
+              next.workshopRegistrations = payload.workshopRegistrations;
+            }
+            if (payload.contactMessages) next.contactMessages = payload.contactMessages;
+            if (payload.journal) next.journal = payload.journal;
+            if (payload.siteSettings) next.siteSettings = payload.siteSettings;
+            if (payload.enquiries) next.enquiries = payload.enquiries;
+            if (payload.orders) next.orders = payload.orders;
+            if (payload.users) next.users = payload.users;
+            if (payload.adminUsers) next.adminUsers = payload.adminUsers;
+            if (payload.mediaAssets) next.mediaAssets = payload.mediaAssets;
+            if (typeof raw.googleDrive === 'boolean' && next.integrations) {
+              next.integrations = { ...next.integrations, googleDrive: raw.googleDrive };
+            }
+          }
+          return next;
+        });
+      } catch (err: unknown) {
+        setError(err instanceof Error ? err.message : 'Network error loading admin dashboard.');
+      } finally {
+        setFetching(false);
+      }
+    },
+    [getAuthHeaders, mergeClientFallbackForSection, previewStaffEmail, user?.email]
+  );
+
+  const refreshActiveTab = useCallback(async () => {
+    const sections = TAB_REQUIRED_SECTIONS[tab] || ['dashboard'];
+    await loadSections(sections, true);
+  }, [loadSections, tab]);
+
+  // Load ONLY the sections required by the currently active tab (lazy on-demand loading!)
   useEffect(() => {
-    if (isAuthorizedStaff) {
-      loadOverview();
+    if (!isAuthorizedStaff) return;
+    const sections = TAB_REQUIRED_SECTIONS[tab] || ['dashboard'];
+    void loadSections(sections, false);
+  }, [isAuthorizedStaff, tab, loadSections]);
+
+  // When CloudMediaPickerModal opens from any tab, fetch media-assets on demand if not yet loaded
+  useEffect(() => {
+    if (cloudPickerField !== null && isAuthorizedStaff) {
+      void loadSections(['media-assets'], false);
     }
-  }, [isAuthorizedStaff, loadOverview]);
+  }, [cloudPickerField, isAuthorizedStaff, loadSections]);
 
   const notify = useCallback((msg: string) => {
     setToast(msg);
@@ -594,7 +659,9 @@ export function AdminWorkspace() {
     if (user && !data?.integrations?.firebaseAdmin && method !== 'DELETE') {
       const body = payload as Record<string, unknown>;
       if (resource === 'settings' && body.data) {
-        await saveDocDirectToFirestore('siteSettings', 'home', body.data as Record<string, unknown>);
+        if (body.useDefaultSettingsRule !== true) {
+          await saveDocDirectToFirestore('siteSettings', 'home', body.data as Record<string, unknown>);
+        }
       } else if (resource === 'catalogue' && body.kind === 'artwork' && body.data) {
         const art = body.data as ArtworkRecord;
         await saveDocDirectToFirestore('artworks', art.id, art as unknown as Record<string, unknown>);
@@ -667,7 +734,6 @@ export function AdminWorkspace() {
       } else if (resource === 'roles' && body.uid) {
         await updateUserAdminDirectToFirestore(String(body.uid), Boolean(body.isAdmin));
       } else if (resource === 'seed' && data) {
-        await saveDocDirectToFirestore('siteSettings', 'home', data.siteSettings as unknown as Record<string, unknown>);
         for (const g of data.catalogue.groups) await saveDocDirectToFirestore('groups', g.id, g as unknown as Record<string, unknown>);
         for (const t of data.catalogue.themes) await saveDocDirectToFirestore('themes', t.id, t as unknown as Record<string, unknown>);
         for (const s of data.catalogue.subtypes || []) await saveDocDirectToFirestore('subtypes', s.id, s as unknown as Record<string, unknown>);
@@ -676,7 +742,24 @@ export function AdminWorkspace() {
       }
     }
 
-    await loadOverview();
+    // Refresh ONLY the affected section (never reload all 18 collections!)
+    const sectionByResource: Record<string, AdminSectionKey[]> = {
+      orders: ['orders'],
+      'payments-approve': ['orders'],
+      'payments-reject': ['orders'],
+      enquiries: ['enquiries'],
+      'workshop-registrations': ['workshop-registrations'],
+      'contact-messages': ['contact-messages'],
+      catalogue: ['catalogue'],
+      workshops: ['workshops'],
+      journal: ['journal'],
+      roles: ['users'],
+      seed: ['catalogue'],
+    };
+    const toRefresh = sectionByResource[resource];
+    if (toRefresh) {
+      await loadSections(toRefresh, true);
+    }
     return json;
   };
 
@@ -815,7 +898,7 @@ export function AdminWorkspace() {
           }
         }
         if (anyVerified && !cancelled) {
-          await loadOverview();
+          await loadSections(['orders'], true);
           setToast('Razorpay payments automatically verified and updated.');
         }
       } catch {
@@ -916,9 +999,18 @@ export function AdminWorkspace() {
     );
   }
 
-  const newEnquiriesCount = data?.enquiries.filter((e) => e.status === 'new').length || 0;
-  const newWsCount = (data?.workshopRegistrations || []).filter((w) => w.status === 'new').length;
-  const newContactsCount = (data?.contactMessages || []).filter((c) => c.status === 'new').length;
+  const newEnquiriesCount = loadedSectionsRef.current.has('enquiries')
+    ? data?.enquiries.filter((e) => e.status === 'new').length || 0
+    : data?.counts?.enquiriesNew || 0;
+  const newWsCount = loadedSectionsRef.current.has('workshop-registrations')
+    ? (data?.workshopRegistrations || []).filter((w) => w.status === 'new').length
+    : data?.counts?.workshopRegistrationsNew || 0;
+  const newContactsCount = loadedSectionsRef.current.has('contact-messages')
+    ? (data?.contactMessages || []).filter((c) => c.status === 'new').length
+    : data?.counts?.contactMessagesNew || 0;
+  const usersBadgeCount = loadedSectionsRef.current.has('users')
+    ? data?.users?.length || 0
+    : data?.counts?.usersTotal || 0;
 
   const navItems: {
     id: AdminTab;
@@ -970,7 +1062,7 @@ export function AdminWorkspace() {
       label: 'Users & Outreach',
       section: 'Tools & Settings',
       icon: <Users className="h-4 w-4" />,
-      badge: data?.users?.length || 0,
+      badge: usersBadgeCount,
     },
     { id: 'email_users', label: 'Email Composer', section: 'Tools & Settings', icon: <Mail className="h-4 w-4" /> },
     { id: 'hero_reels', label: 'Branding, Cloud & Reels', section: 'Tools & Settings', icon: <Film className="h-4 w-4" /> },
@@ -1002,7 +1094,7 @@ export function AdminWorkspace() {
       if (!res.ok || !json.asset) {
         throw new Error(json.error || 'Upload failed');
       }
-      await loadOverview();
+      await loadSections(['media-assets'], true);
       return { url: json.asset.url, provider: json.provider || 'google_drive' };
     } finally {
       setUploadingMedia(false);
@@ -1035,18 +1127,58 @@ export function AdminWorkspace() {
         ? `Removed "${asset.name}" from Cloud Vault (already absent from Drive).`
         : `Deleted "${asset.name}" from Google Drive and Cloud Vault.`
     );
-    await loadOverview();
+    await loadSections(['media-assets'], true);
   };
 
-  const handleSaveSettings = async (nextSettings: SiteSettingsHome, msg: string) => {
+  const handleToggleDefaultRule = (enabled: boolean) => {
+    setData((prev) =>
+      prev
+        ? {
+            ...prev,
+            useDefaultSettingsRule: enabled,
+            siteSettings: enabled
+              ? { ...structuredClone(SEED_SITE_SETTINGS), useDefaultSettingsRule: true }
+              : { ...prev.siteSettings, useDefaultSettingsRule: false },
+          }
+        : prev
+    );
+    setSettingsDirty(true);
+  };
+
+  const handleSaveSettings = async (
+    nextSettings: SiteSettingsHome,
+    msg: string,
+    options?: { useDefaultRule?: boolean }
+  ) => {
     if (!data || savingSettings) return;
+    const useDefaultRule =
+      typeof options?.useDefaultRule === 'boolean'
+        ? options.useDefaultRule
+        : Boolean(data.useDefaultSettingsRule);
     setSavingSettings(true);
     setError(null);
-    setData((prev) => (prev ? { ...prev, siteSettings: nextSettings } : prev));
+    setData((prev) =>
+      prev
+        ? {
+            ...prev,
+            useDefaultSettingsRule: useDefaultRule,
+            siteSettings: useDefaultRule
+              ? { ...structuredClone(SEED_SITE_SETTINGS), useDefaultSettingsRule: true }
+              : { ...nextSettings, useDefaultSettingsRule: false },
+          }
+        : prev
+    );
     try {
-      await postAdmin('settings', { data: nextSettings });
+      await postAdmin('settings', {
+        data: { ...nextSettings, useDefaultSettingsRule: useDefaultRule },
+        useDefaultSettingsRule: useDefaultRule,
+      });
       setSettingsDirty(false);
-      notify(msg);
+      notify(
+        useDefaultRule
+          ? 'Default Rule active: Hardcoded studio settings & notifications used with 0 Firebase reads.'
+          : msg
+      );
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Unable to save settings.');
     } finally {
@@ -1386,7 +1518,7 @@ export function AdminWorkspace() {
             <ThemeToggleButton />
             <button
               type="button"
-              onClick={loadOverview}
+              onClick={refreshActiveTab}
               disabled={fetching}
               className="inline-flex items-center gap-1.5 border border-[var(--rca-border-strong)] bg-[var(--rca-card)] px-3 sm:px-3.5 py-2 font-ui text-xs uppercase tracking-[0.12em] text-[var(--rca-ink)] hover:border-[var(--rca-gold)] transition-colors"
             >
@@ -1459,7 +1591,9 @@ export function AdminWorkspace() {
             </div>
           )}
 
-          {!data ? (
+          {!data ||
+          (fetching &&
+            TAB_REQUIRED_SECTIONS[tab].some((s) => !loadedSectionsRef.current.has(s))) ? (
             <div className="space-y-6">
               <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-5">
                 {Array.from({ length: 4 }).map((_, i) => (
@@ -1514,7 +1648,7 @@ export function AdminWorkspace() {
                               setError(null);
                               try {
                                 const ok = await connectDriveWithGoogle();
-                                await loadOverview();
+                                await loadSections(['dashboard'], true);
                                 if (ok) {
                                   notify('Cloud storage connected successfully.');
                                 } else {
@@ -1566,6 +1700,7 @@ export function AdminWorkspace() {
                     contactMessages={data.contactMessages || []}
                     artworks={data.catalogue.artworks}
                     users={data.users || []}
+                    counts={data.counts}
                   />
 
                   <div className="rounded-2xl border border-[var(--rca-border)] bg-[var(--rca-card)] p-6 shadow-xs space-y-4">
@@ -2723,7 +2858,7 @@ export function AdminWorkspace() {
                                                 verified?: boolean;
                                                 remoteStatus?: string;
                                               };
-                                              await loadOverview();
+                                              await loadSections(['orders'], true);
                                               notify(
                                                 json.verified
                                                   ? `Payment automatically verified for ${order.orderRef}.`
@@ -2989,6 +3124,8 @@ export function AdminWorkspace() {
                   key={formBuilderTarget}
                   initialTarget={formBuilderTarget}
                   siteSettings={data.siteSettings}
+                  useDefaultSettingsRule={data.useDefaultSettingsRule !== false}
+                  onToggleDefaultRule={handleToggleDefaultRule}
                   saving={savingSettings}
                   onSaveSettings={handleSaveSettings}
                 />
@@ -3260,8 +3397,49 @@ export function AdminWorkspace() {
                     onDeleteMedia={deleteMediaViaGoogleDriveApi}
                     onNotify={notify}
                     onError={(m) => setError(m)}
-                    onRefresh={loadOverview}
+                    onRefresh={() => loadSections(['media-assets'], true)}
                   />
+
+                  {/* Default Rule Toggle Banner for Branding / Logo / Description / Hero / Reels */}
+                  <div className="rounded-2xl border border-[var(--rca-gold)]/50 bg-[var(--rca-gold-tint)]/35 p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                    <div className="space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-ui text-[10px] uppercase tracking-[0.16em] rounded-full border border-[var(--rca-gold)] bg-[var(--rca-card)] px-2.5 py-0.5 text-[var(--rca-gold-text)] font-semibold">
+                          {data.useDefaultSettingsRule !== false ? 'Default Rule ON · 0 DB Reads' : 'Custom DB Mode · Cached'}
+                        </span>
+                        <p className="font-display text-xl text-[var(--rca-ink)]">
+                          Default Hardcoded Branding, Logo, Bio &amp; Website Copy
+                        </p>
+                      </div>
+                      <p className="text-xs text-[var(--rca-ink-secondary)] max-w-2xl">
+                        {data.useDefaultSettingsRule !== false
+                          ? 'Default Rule is ON: Logo, Brand Description, Hero, Bio, and Reels use built-in hardcoded values without querying Firestore. Turn OFF and click Save Site Settings below only if you want custom database overrides.'
+                          : 'Custom Mode active: Click Save Site Settings to store edits in Firestore (cached), or turn Default Rule ON and Save to stop DB reads for site settings.'}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-3 shrink-0">
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={data.useDefaultSettingsRule !== false}
+                        onClick={() => handleToggleDefaultRule(data.useDefaultSettingsRule === false)}
+                        className={`relative inline-flex h-7 w-13 items-center rounded-full border transition-colors ${
+                          data.useDefaultSettingsRule !== false
+                            ? 'border-emerald-600 bg-emerald-600'
+                            : 'border-[var(--rca-border-strong)] bg-[var(--rca-surface-muted)]'
+                        }`}
+                      >
+                        <span
+                          className={`inline-block h-5 w-5 transform rounded-full bg-white shadow transition-transform ${
+                            data.useDefaultSettingsRule !== false ? 'translate-x-7' : 'translate-x-1'
+                          }`}
+                        />
+                      </button>
+                      <span className="font-ui text-[11px] uppercase tracking-[0.12em] font-medium">
+                        {data.useDefaultSettingsRule !== false ? 'ON' : 'OFF'}
+                      </span>
+                    </div>
+                  </div>
 
                   <section className="border border-[var(--rca-border)] bg-[var(--rca-card)] p-6 sm:p-8 space-y-6">
                     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-[var(--rca-border)] pb-4">
@@ -4320,20 +4498,28 @@ export function AdminWorkspace() {
               {tab === 'settings' && (
                 <AdminSettingsNotificationsSection
                   siteSettings={data.siteSettings}
+                  useDefaultSettingsRule={data.useDefaultSettingsRule !== false}
+                  onToggleDefaultRule={handleToggleDefaultRule}
                   onUpdateSettings={(next) => {
                     setData((prev) => (prev ? { ...prev, siteSettings: next } : prev));
                     setSettingsDirty(true);
                   }}
-                  onSaveSettings={(next) =>
-                    handleSaveSettings(next, 'Notification & FCM preferences saved.')
+                  onSaveSettings={(next, options) =>
+                    handleSaveSettings(next, 'Notification & FCM preferences saved.', options)
                   }
-                  users={data.users || []}
+                  adminUsers={
+                    data.adminUsers && data.adminUsers.length > 0
+                      ? data.adminUsers
+                      : (data.users || []).filter(
+                          (u) => u.isAdmin || u.role === 'owner' || u.role === 'editor'
+                        )
+                  }
                   actorEmail={data.actor.email}
                   currentUid={user?.uid}
                   getAuthHeaders={getAuthHeaders}
                   notify={notify}
                   setError={(m) => setError(m)}
-                  refreshOverview={loadOverview}
+                  refreshSettings={() => loadSections(['settings'], true)}
                 />
               )}
 
@@ -4547,7 +4733,7 @@ export function AdminWorkspace() {
                       paymentUrl = linkRes.paymentUrl;
                       isSimulated = Boolean(linkRes.isSimulated);
                       emailResult = linkRes.emailResult;
-                      await loadOverview();
+                      await loadSections(['orders'], true);
                     }
 
                     setConfirmingEnquiry(null);
@@ -4709,7 +4895,7 @@ export function AdminWorkspace() {
                       paymentUrl = linkRes.paymentUrl;
                       isSimulated = Boolean(linkRes.isSimulated);
                       emailResult = linkRes.emailResult;
-                      await loadOverview();
+                      await loadSections(['orders'], true);
                     }
 
                     setConfirmingWorkshop(null);
@@ -4814,7 +5000,7 @@ export function AdminWorkspace() {
                     });
                     const targetOrder = payOrderTarget;
                     setPayOrderTarget(null);
-                    await loadOverview();
+                    await loadSections(['orders'], true);
                     setCopiedPaymentUrl(false);
                     setCreatedPaymentSummary({
                       orderRef: targetOrder.orderRef,

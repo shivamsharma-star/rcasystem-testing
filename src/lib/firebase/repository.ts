@@ -1,6 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import type {
+  AdminDashboardCounts,
   ArtworkRecord,
   AuditEntry,
   CityRecord,
@@ -58,6 +59,7 @@ interface LocalStoreShape {
   contactMessages: ContactMessageRecord[];
   journal: JournalPostRecord[];
   siteSettings: SiteSettingsHome;
+  useDefaultSettingsRule?: boolean;
   subscribers: SubscriberRecord[];
   enquiries: EnquiryRecord[];
   orders: OrderRecord[];
@@ -85,6 +87,7 @@ function createInitialStore(): LocalStoreShape {
     contactMessages: [],
     journal: structuredClone(SEED_JOURNAL),
     siteSettings: structuredClone(SEED_SITE_SETTINGS),
+    useDefaultSettingsRule: true,
     subscribers: [],
     enquiries: [],
     orders: [],
@@ -155,6 +158,107 @@ function stripUndefinedDeep<T>(value: T): T {
   return value;
 }
 
+// ============================================================================
+// SERVER-SIDE TTL CACHE & DEFAULT SETTINGS RULE (ZERO-DB-READ SETTINGS MODE)
+// ============================================================================
+
+const PUBLIC_CACHE_TTL_MS = 60_000;
+const SETTINGS_CACHE_TTL_MS = 5 * 60_000;
+const USER_CACHE_TTL_MS = 5 * 60_000;
+
+interface RcaRepoCache {
+  cataloguePublic?: { data: Awaited<ReturnType<typeof _fetchCatalogueData>>; expiresAt: number };
+  catalogueAll?: { data: Awaited<ReturnType<typeof _fetchCatalogueData>>; expiresAt: number };
+  workshopsPublic?: { data: Awaited<ReturnType<typeof _fetchWorkshopsData>>; expiresAt: number };
+  workshopsAll?: { data: Awaited<ReturnType<typeof _fetchWorkshopsData>>; expiresAt: number };
+  journalPublic?: { data: JournalPostRecord[]; expiresAt: number };
+  journalAll?: { data: JournalPostRecord[]; expiresAt: number };
+  siteSettings?: { data: SiteSettingsHome; expiresAt: number };
+  adminUsers?: { data: UserProfileRecord[]; expiresAt: number };
+  userProfiles: Map<string, { data: UserProfileRecord; expiresAt: number }>;
+  useDefaultSettingsRule?: boolean;
+}
+
+const globalForCache = globalThis as typeof globalThis & { __rcaRepoCache?: RcaRepoCache };
+if (!globalForCache.__rcaRepoCache) {
+  globalForCache.__rcaRepoCache = {
+    userProfiles: new Map(),
+  };
+}
+
+function getRepoCache(): RcaRepoCache {
+  return globalForCache.__rcaRepoCache!;
+}
+
+function isCacheEnabled(): boolean {
+  return process.env.NODE_ENV !== 'test';
+}
+
+export function invalidateCatalogueCache(): void {
+  const c = getRepoCache();
+  c.cataloguePublic = undefined;
+  c.catalogueAll = undefined;
+}
+
+export function invalidateWorkshopsCache(): void {
+  const c = getRepoCache();
+  c.workshopsPublic = undefined;
+  c.workshopsAll = undefined;
+}
+
+export function invalidateJournalCache(): void {
+  const c = getRepoCache();
+  c.journalPublic = undefined;
+  c.journalAll = undefined;
+}
+
+export function invalidateSiteSettingsCache(): void {
+  getRepoCache().siteSettings = undefined;
+}
+
+export function invalidateUserProfileCache(uid?: string): void {
+  const c = getRepoCache();
+  c.adminUsers = undefined;
+  if (uid) {
+    c.userProfiles.delete(uid);
+  } else {
+    c.userProfiles.clear();
+  }
+}
+
+export function getUseDefaultSettingsRule(): boolean {
+  if (process.env.RCA_CUSTOM_SITE_SETTINGS === 'true') {
+    const c = getRepoCache();
+    if (c.useDefaultSettingsRule !== undefined) return c.useDefaultSettingsRule;
+    return false;
+  }
+  const db = getAdminDb();
+  if (!db) {
+    if (!fs.existsSync(LOCAL_STORE_PATH)) {
+      getRepoCache().useDefaultSettingsRule = undefined;
+      return true;
+    }
+    const localFlag = readLocalStore().useDefaultSettingsRule;
+    if (typeof localFlag === 'boolean') return localFlag;
+  }
+  const c = getRepoCache();
+  if (c.useDefaultSettingsRule !== undefined) {
+    return c.useDefaultSettingsRule;
+  }
+  return true;
+}
+
+export function setUseDefaultSettingsRule(enabled: boolean): void {
+  const c = getRepoCache();
+  c.useDefaultSettingsRule = enabled;
+  c.siteSettings = undefined;
+  if (!getAdminDb()) {
+    const store = readLocalStore();
+    store.useDefaultSettingsRule = enabled;
+    writeLocalStore(store);
+  }
+}
+
 let firestoreSeedPromise: Promise<void> | null = null;
 
 async function ensureFirestoreSeeded(): Promise<void> {
@@ -164,22 +268,27 @@ async function ensureFirestoreSeeded(): Promise<void> {
 
   firestoreSeedPromise = (async () => {
     try {
+      // Single lightweight read per server instance; never reads/seeds siteSettings/home automatically.
       const seedMetaRef = db.collection('integrations').doc('seedState');
-      const [seedMetaSnap, settingsSnap, groupsSnap, subtypesSnap] = await Promise.all([
-        seedMetaRef.get(),
-        db.collection('siteSettings').doc('home').get(),
-        db.collection('groups').limit(1).get(),
-        db.collection('subtypes').limit(1).get(),
-      ]);
+      const seedMetaSnap = await seedMetaRef.get();
 
       const meta = (seedMetaSnap.exists ? seedMetaSnap.data() : {}) as {
         seededAt?: string;
         subtypesSeededAt?: string;
       };
 
-      if (!meta.seededAt && (!settingsSnap.exists || groupsSnap.empty)) {
+      if (meta.seededAt && meta.subtypesSeededAt) {
+        return;
+      }
+
+      const [groupsSnap, subtypesSnap] = await Promise.all([
+        !meta.seededAt ? db.collection('groups').limit(1).get() : Promise.resolve(null),
+        !meta.subtypesSeededAt ? db.collection('subtypes').limit(1).get() : Promise.resolve(null),
+      ]);
+
+      if (!meta.seededAt && groupsSnap?.empty) {
         await seedAllDataToFirestore({ onlyMissing: true });
-      } else if (!meta.subtypesSeededAt && subtypesSnap.empty) {
+      } else if (!meta.subtypesSeededAt && subtypesSnap?.empty) {
         const batch = db.batch();
         for (const sub of SEED_SUBTYPES) {
           batch.set(db.collection('subtypes').doc(sub.id), stripUndefinedDeep(sub));
@@ -190,6 +299,14 @@ async function ensureFirestoreSeeded(): Promise<void> {
           { merge: true }
         );
         await batch.commit();
+      } else {
+        await seedMetaRef.set(
+          {
+            seededAt: meta.seededAt || new Date().toISOString(),
+            subtypesSeededAt: meta.subtypesSeededAt || new Date().toISOString(),
+          },
+          { merge: true }
+        );
       }
     } catch {
       // Allow retry on next request if a transient Firestore error occurred
@@ -246,6 +363,24 @@ function mergeById<T extends { id: string }>(base: T[], incoming: T[] | null): T
 }
 
 export async function getAllCatalogueData(includeNonPublic = false) {
+  if (isCacheEnabled()) {
+    const cache = getRepoCache();
+    const entry = includeNonPublic ? cache.catalogueAll : cache.cataloguePublic;
+    if (entry && entry.expiresAt > Date.now()) {
+      return entry.data;
+    }
+  }
+  const data = await _fetchCatalogueData(includeNonPublic);
+  if (isCacheEnabled()) {
+    const cache = getRepoCache();
+    const entry = { data, expiresAt: Date.now() + PUBLIC_CACHE_TTL_MS };
+    if (includeNonPublic) cache.catalogueAll = entry;
+    else cache.cataloguePublic = entry;
+  }
+  return data;
+}
+
+async function _fetchCatalogueData(includeNonPublic = false) {
   const db = getAdminDb();
   if (!db) {
     const localHasFile = fs.existsSync(LOCAL_STORE_PATH);
@@ -389,23 +524,76 @@ async function fetchPublicSiteSettingsFromRest(): Promise<Partial<SiteSettingsHo
 }
 
 export async function getSiteSettings(): Promise<SiteSettingsHome> {
+  // Default Rule ON: Zero Firestore reads for siteSettings / notificationSettings / branding
+  if (getUseDefaultSettingsRule()) {
+    return {
+      ...structuredClone(SEED_SITE_SETTINGS),
+      useDefaultSettingsRule: true,
+    };
+  }
+
+  if (isCacheEnabled()) {
+    const cached = getRepoCache().siteSettings;
+    if (cached && cached.expiresAt > Date.now()) {
+      return cached.data;
+    }
+  }
+
   const db = getAdminDb();
+  let resolved: SiteSettingsHome;
   if (!db) {
     const localHasFile = fs.existsSync(LOCAL_STORE_PATH);
     const localSettings = readLocalStore().siteSettings;
     if (localHasFile) {
-      return { ...SEED_SITE_SETTINGS, ...localSettings };
+      resolved = { ...SEED_SITE_SETTINGS, ...localSettings, useDefaultSettingsRule: false };
+    } else {
+      const restSettings = await fetchPublicSiteSettingsFromRest();
+      resolved = {
+        ...SEED_SITE_SETTINGS,
+        ...localSettings,
+        ...(restSettings || {}),
+        useDefaultSettingsRule: false,
+      };
     }
-    const restSettings = await fetchPublicSiteSettingsFromRest();
-    return { ...SEED_SITE_SETTINGS, ...localSettings, ...(restSettings || {}) };
+  } else {
+    const snap = await db.collection('siteSettings').doc('home').get();
+    resolved = snap.exists
+      ? {
+          ...SEED_SITE_SETTINGS,
+          ...(snap.data() as Partial<SiteSettingsHome>),
+          useDefaultSettingsRule: false,
+        }
+      : { ...SEED_SITE_SETTINGS, useDefaultSettingsRule: false };
   }
-  await ensureFirestoreSeeded();
-  const snap = await db.collection('siteSettings').doc('home').get();
-  if (!snap.exists) return SEED_SITE_SETTINGS;
-  return { ...SEED_SITE_SETTINGS, ...(snap.data() as Partial<SiteSettingsHome>) };
+
+  if (isCacheEnabled()) {
+    getRepoCache().siteSettings = {
+      data: resolved,
+      expiresAt: Date.now() + SETTINGS_CACHE_TTL_MS,
+    };
+  }
+  return resolved;
 }
 
 export async function getWorkshopsData(includeDraft = false) {
+  if (isCacheEnabled()) {
+    const cache = getRepoCache();
+    const entry = includeDraft ? cache.workshopsAll : cache.workshopsPublic;
+    if (entry && entry.expiresAt > Date.now()) {
+      return entry.data;
+    }
+  }
+  const data = await _fetchWorkshopsData(includeDraft);
+  if (isCacheEnabled()) {
+    const cache = getRepoCache();
+    const entry = { data, expiresAt: Date.now() + PUBLIC_CACHE_TTL_MS };
+    if (includeDraft) cache.workshopsAll = entry;
+    else cache.workshopsPublic = entry;
+  }
+  return data;
+}
+
+async function _fetchWorkshopsData(includeDraft = false) {
   const db = getAdminDb();
   if (!db) {
     const localHasFile = fs.existsSync(LOCAL_STORE_PATH);
@@ -475,6 +663,24 @@ export async function getWorkshopsData(includeDraft = false) {
 }
 
 export async function getJournalPosts(includeNonLive = false): Promise<JournalPostRecord[]> {
+  if (isCacheEnabled()) {
+    const cache = getRepoCache();
+    const entry = includeNonLive ? cache.journalAll : cache.journalPublic;
+    if (entry && entry.expiresAt > Date.now()) {
+      return entry.data;
+    }
+  }
+  const posts = await _fetchJournalPosts(includeNonLive);
+  if (isCacheEnabled()) {
+    const cache = getRepoCache();
+    const entry = { data: posts, expiresAt: Date.now() + PUBLIC_CACHE_TTL_MS };
+    if (includeNonLive) cache.journalAll = entry;
+    else cache.journalPublic = entry;
+  }
+  return posts;
+}
+
+async function _fetchJournalPosts(includeNonLive = false): Promise<JournalPostRecord[]> {
   const db = getAdminDb();
   if (!db) {
     const localHasFile = fs.existsSync(LOCAL_STORE_PATH);
@@ -490,6 +696,119 @@ export async function getJournalPosts(includeNonLive = false): Promise<JournalPo
   const posts = snap.docs.map((d) => d.data() as JournalPostRecord);
   const filtered = includeNonLive ? posts : posts.filter((p) => p.status === 'live');
   return [...filtered].sort((a, b) => b.publishedAt.localeCompare(a.publishedAt));
+}
+
+// ============================================================================
+// USER REFERENCE RESOLUTION & NORMALIZATION (NO DUPLICATE NAME/EMAIL IN DB)
+// ============================================================================
+
+async function getUserProfilesByIds(uids: string[]): Promise<Map<string, UserProfileRecord>> {
+  const unique = Array.from(new Set(uids.map((u) => u.trim()).filter(Boolean)));
+  const result = new Map<string, UserProfileRecord>();
+  if (unique.length === 0) return result;
+
+  const db = getAdminDb();
+  if (!db) {
+    const storeUsers = readLocalStore().users;
+    for (const u of storeUsers) {
+      if (unique.includes(u.uid)) result.set(u.uid, u);
+    }
+    return result;
+  }
+
+  const now = Date.now();
+  const cache = getRepoCache().userProfiles;
+  const missing: string[] = [];
+
+  for (const uid of unique) {
+    const cached = isCacheEnabled() ? cache.get(uid) : undefined;
+    if (cached && cached.expiresAt > now) {
+      result.set(uid, cached.data);
+    } else {
+      missing.push(uid);
+    }
+  }
+
+  if (missing.length > 0) {
+    // Batched getAll reads only the specific referenced user docs (not the full users collection)
+    for (let i = 0; i < missing.length; i += 100) {
+      const chunk = missing.slice(i, i + 100);
+      const refs = chunk.map((uid) => db.collection('users').doc(uid));
+      const snaps = await db.getAll(...refs);
+      for (const snap of snaps) {
+        if (snap.exists) {
+          const prof = snap.data() as UserProfileRecord;
+          result.set(prof.uid || snap.id, prof);
+          if (isCacheEnabled()) {
+            cache.set(prof.uid || snap.id, {
+              data: prof,
+              expiresAt: now + USER_CACHE_TTL_MS,
+            });
+          }
+        }
+      }
+    }
+  }
+
+  return result;
+}
+
+function hasStoredUserDoc(uid: string): boolean {
+  return readLocalStore().users.some((u) => u.uid === uid);
+}
+
+async function hydrateUserFieldsOnRecords<
+  T extends {
+    userId?: string | null;
+    customerName?: string;
+    email?: string;
+    customerEmail?: string;
+    whatsappNumber?: string;
+    instagramId?: string;
+  },
+>(records: T[], emailField: 'email' | 'customerEmail' = 'email'): Promise<T[]> {
+  const neededUids = records
+    .filter(
+      (r) =>
+        r.userId &&
+        (!r.customerName || !r[emailField] || !r.whatsappNumber)
+    )
+    .map((r) => r.userId as string);
+
+  if (neededUids.length === 0) return records;
+  const userMap = await getUserProfilesByIds(neededUids);
+
+  return records.map((rec) => {
+    if (!rec.userId) return rec;
+    const u = userMap.get(rec.userId);
+    if (!u) return rec;
+    return {
+      ...rec,
+      customerName: rec.customerName || u.displayName || 'Collector',
+      [emailField]: rec[emailField] || u.email || '',
+      ...(rec.whatsappNumber === undefined && u.whatsappNumber
+        ? { whatsappNumber: u.whatsappNumber }
+        : {}),
+      ...(rec.instagramId === undefined && u.instagramId
+        ? { instagramId: u.instagramId }
+        : {}),
+    };
+  });
+}
+
+function buildNormalizedDbDoc<T extends Record<string, unknown>>(
+  record: T,
+  hasUserId: boolean,
+  isFirestore: boolean
+): Record<string, unknown> {
+  const clean = stripUndefinedDeep(record) as Record<string, unknown>;
+  if (hasUserId && (isFirestore || (typeof clean.userId === 'string' && hasStoredUserDoc(clean.userId)))) {
+    // User identity lives canonically on users/{userId}; avoid duplicating name & email in secondary tables
+    delete clean.customerName;
+    delete clean.email;
+    delete clean.customerEmail;
+  }
+  return clean;
 }
 
 // ============================================================================
@@ -509,26 +828,38 @@ export async function createEnquiry(
   const db = getAdminDb();
   if (!db) {
     const store = readLocalStore();
-    store.enquiries.unshift(record);
+    const toSave = buildNormalizedDbDoc(
+      record as unknown as Record<string, unknown>,
+      Boolean(record.userId),
+      false
+    ) as unknown as EnquiryRecord;
+    store.enquiries.unshift(toSave);
     writeLocalStore(store);
     return record;
   }
 
-  await db.collection('enquiries').doc(record.id).set(record);
+  const dbDoc = buildNormalizedDbDoc(
+    record as unknown as Record<string, unknown>,
+    Boolean(record.userId),
+    true
+  );
+  await db.collection('enquiries').doc(record.id).set(dbDoc);
   return record;
 }
 
 export async function listEnquiries(): Promise<EnquiryRecord[]> {
   const db = getAdminDb();
   if (!db) {
-    return [...readLocalStore().enquiries]
+    const raw = [...readLocalStore().enquiries]
       .filter((e) => e.type === 'order_request' || e.type === 'consultation')
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    return hydrateUserFieldsOnRecords(raw, 'email');
   }
   const snap = await db.collection('enquiries').orderBy('createdAt', 'desc').get();
-  return snap.docs
+  const raw = snap.docs
     .map((d) => d.data() as EnquiryRecord)
     .filter((e) => e.type === 'order_request' || e.type === 'consultation');
+  return hydrateUserFieldsOnRecords(raw, 'email');
 }
 
 export async function createWorkshopRegistration(
@@ -544,35 +875,74 @@ export async function createWorkshopRegistration(
   const db = getAdminDb();
   if (!db) {
     const store = readLocalStore();
-    store.workshopRegistrations.unshift(record);
+    const toSave = buildNormalizedDbDoc(
+      record as unknown as Record<string, unknown>,
+      Boolean(record.userId),
+      false
+    ) as unknown as WorkshopRegistrationRecord;
+    store.workshopRegistrations.unshift(toSave);
     writeLocalStore(store);
     return record;
   }
 
-  await db.collection('workshopRegistrations').doc(record.id).set(record);
+  const dbDoc = buildNormalizedDbDoc(
+    record as unknown as Record<string, unknown>,
+    Boolean(record.userId),
+    true
+  );
+  await db.collection('workshopRegistrations').doc(record.id).set(dbDoc);
   return record;
 }
 
 export async function listWorkshopRegistrations(): Promise<WorkshopRegistrationRecord[]> {
   const db = getAdminDb();
   if (!db) {
-    return [...readLocalStore().workshopRegistrations].sort((a, b) =>
+    const raw = [...readLocalStore().workshopRegistrations].sort((a, b) =>
       b.createdAt.localeCompare(a.createdAt)
     );
+    return hydrateUserFieldsOnRecords(raw, 'email');
   }
   const snap = await db.collection('workshopRegistrations').orderBy('createdAt', 'desc').get();
-  return snap.docs.map((d) => d.data() as WorkshopRegistrationRecord);
+  return hydrateUserFieldsOnRecords(
+    snap.docs.map((d) => d.data() as WorkshopRegistrationRecord),
+    'email'
+  );
 }
 
 export async function listWorkshopRegistrationsForUser(
   uid: string,
   email?: string
 ): Promise<WorkshopRegistrationRecord[]> {
-  const all = await listWorkshopRegistrations();
+  const db = getAdminDb();
+  if (!db) {
+    const all = await listWorkshopRegistrations();
+    const cleanEmail = email?.trim().toLowerCase();
+    return all.filter(
+      (r) => r.userId === uid || (cleanEmail && r.email?.trim().toLowerCase() === cleanEmail)
+    );
+  }
+  const byUidSnap = await db
+    .collection('workshopRegistrations')
+    .where('userId', '==', uid)
+    .get();
+  const map = new Map<string, WorkshopRegistrationRecord>();
+  for (const d of byUidSnap.docs) {
+    const rec = d.data() as WorkshopRegistrationRecord;
+    map.set(rec.id, rec);
+  }
   const cleanEmail = email?.trim().toLowerCase();
-  return all.filter(
-    (r) => r.userId === uid || (cleanEmail && r.email?.trim().toLowerCase() === cleanEmail)
-  );
+  if (cleanEmail) {
+    const byEmailSnap = await db
+      .collection('workshopRegistrations')
+      .where('email', '==', cleanEmail)
+      .get();
+    for (const d of byEmailSnap.docs) {
+      const rec = d.data() as WorkshopRegistrationRecord;
+      if (!map.has(rec.id)) map.set(rec.id, rec);
+    }
+  }
+  const hydrated = await hydrateUserFieldsOnRecords(Array.from(map.values()), 'email');
+  return hydrated.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 }
 
 export async function updateWorkshopRegistrationStatus(
@@ -614,24 +984,38 @@ export async function createContactMessage(
   const db = getAdminDb();
   if (!db) {
     const store = readLocalStore();
-    store.contactMessages.unshift(record);
+    const toSave = buildNormalizedDbDoc(
+      record as unknown as Record<string, unknown>,
+      Boolean(record.userId),
+      false
+    ) as unknown as ContactMessageRecord;
+    store.contactMessages.unshift(toSave);
     writeLocalStore(store);
     return record;
   }
 
-  await db.collection('contactMessages').doc(record.id).set(record);
+  const dbDoc = buildNormalizedDbDoc(
+    record as unknown as Record<string, unknown>,
+    Boolean(record.userId),
+    true
+  );
+  await db.collection('contactMessages').doc(record.id).set(dbDoc);
   return record;
 }
 
 export async function listContactMessages(): Promise<ContactMessageRecord[]> {
   const db = getAdminDb();
   if (!db) {
-    return [...readLocalStore().contactMessages].sort((a, b) =>
+    const raw = [...readLocalStore().contactMessages].sort((a, b) =>
       b.createdAt.localeCompare(a.createdAt)
     );
+    return hydrateUserFieldsOnRecords(raw, 'email');
   }
   const snap = await db.collection('contactMessages').orderBy('createdAt', 'desc').get();
-  return snap.docs.map((d) => d.data() as ContactMessageRecord);
+  return hydrateUserFieldsOnRecords(
+    snap.docs.map((d) => d.data() as ContactMessageRecord),
+    'email'
+  );
 }
 
 export async function updateContactMessageStatus(
@@ -739,14 +1123,32 @@ export async function listSubscribers(): Promise<SubscriberRecord[]> {
 async function generateNextOrderRef(): Promise<string> {
   const year = new Date().getFullYear();
   const prefix = `RCA-${year}-`;
-  const existing = await listOrders();
-  const maxNum = existing
-    .filter((o) => o.orderRef.startsWith(prefix))
-    .reduce((max, o) => {
-      const n = Number.parseInt(o.orderRef.replace(prefix, ''), 10);
-      return Number.isFinite(n) && n > max ? n : max;
-    }, 0);
-  return `${prefix}${String(maxNum + 1).padStart(4, '0')}`;
+  const nextPrefix = `RCA-${year + 1}-`;
+  const db = getAdminDb();
+  if (!db) {
+    const existing = readLocalStore().orders;
+    const maxNum = existing
+      .filter((o) => o.orderRef.startsWith(prefix))
+      .reduce((max, o) => {
+        const n = Number.parseInt(o.orderRef.replace(prefix, ''), 10);
+        return Number.isFinite(n) && n > max ? n : max;
+      }, 0);
+    return `${prefix}${String(maxNum + 1).padStart(4, '0')}`;
+  }
+
+  // Single-read query instead of scanning the entire orders collection
+  const snap = await db
+    .collection('orders')
+    .where('orderRef', '>=', prefix)
+    .where('orderRef', '<', nextPrefix)
+    .orderBy('orderRef', 'desc')
+    .limit(1)
+    .get();
+  if (snap.empty) return `${prefix}0001`;
+  const topRef = String((snap.docs[0].data() as { orderRef?: string }).orderRef || '');
+  const n = Number.parseInt(topRef.replace(prefix, ''), 10);
+  const nextNum = Number.isFinite(n) ? n + 1 : 1;
+  return `${prefix}${String(nextNum).padStart(4, '0')}`;
 }
 
 export async function createOrder(params: {
@@ -812,7 +1214,12 @@ export async function createOrder(params: {
   const db = getAdminDb();
   if (!db) {
     const store = readLocalStore();
-    store.orders.unshift(order);
+    const toSave = buildNormalizedDbDoc(
+      order as unknown as Record<string, unknown>,
+      Boolean(order.userId),
+      false
+    ) as unknown as OrderRecord;
+    store.orders.unshift(toSave);
     store.audit.unshift({
       id: `aud_${Date.now()}`,
       orderId: order.id,
@@ -839,7 +1246,12 @@ export async function createOrder(params: {
     return order;
   }
 
-  await db.collection('orders').doc(order.id).set(order);
+  const dbDoc = buildNormalizedDbDoc(
+    order as unknown as Record<string, unknown>,
+    Boolean(order.userId),
+    true
+  );
+  await db.collection('orders').doc(order.id).set(dbDoc);
   await appendAuditLog(order.id, params.actorEmail, 'order_created', `Created ${order.orderRef}`);
   if (params.enquiryId) {
     await updateEnquiryStatus(params.enquiryId, 'converted_to_order', order.orderRef);
@@ -945,10 +1357,56 @@ async function fetchOrderViaFirestoreRestByRef(
 export async function listOrders(): Promise<OrderRecord[]> {
   const db = getAdminDb();
   if (!db) {
-    return [...readLocalStore().orders].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    const raw = [...readLocalStore().orders].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    return hydrateUserFieldsOnRecords(raw, 'customerEmail');
   }
   const snap = await db.collection('orders').orderBy('createdAt', 'desc').get();
-  return snap.docs.map((d) => d.data() as OrderRecord);
+  return hydrateUserFieldsOnRecords(
+    snap.docs.map((d) => d.data() as OrderRecord),
+    'customerEmail'
+  );
+}
+
+export async function listOrdersWithPayments(): Promise<
+  (OrderRecord & { payments: PaymentRecord[]; audit: AuditEntry[] })[]
+> {
+  const db = getAdminDb();
+  const orders = await listOrders();
+  if (!db) {
+    const store = readLocalStore();
+    return orders.map((order) => ({
+      ...order,
+      payments: store.payments
+        .filter((p) => p.orderId === order.id)
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
+      audit: [],
+    }));
+  }
+
+  // Single collectionGroup query instead of N separate per-order subcollection queries + 0 audit reads on load
+  const payMap = new Map<string, PaymentRecord[]>();
+  try {
+    const paySnap = await db.collectionGroup('payments').get();
+    for (const d of paySnap.docs) {
+      const p = d.data() as PaymentRecord;
+      if (!p?.orderId) continue;
+      const list = payMap.get(p.orderId) || [];
+      list.push(p);
+      payMap.set(p.orderId, list);
+    }
+  } catch {
+    // Fallback if collectionGroup query isn't indexed/available
+    const perOrder = await Promise.all(
+      orders.map(async (o) => ({ id: o.id, payments: await listOrderPayments(o.id) }))
+    );
+    for (const item of perOrder) payMap.set(item.id, item.payments);
+  }
+
+  return orders.map((order) => ({
+    ...order,
+    payments: (payMap.get(order.id) || []).sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
+    audit: [],
+  }));
 }
 
 export async function getOrderByRef(
@@ -959,12 +1417,19 @@ export async function getOrderByRef(
   const db = getAdminDb();
   if (!db) {
     const local = readLocalStore().orders.find((o) => o.orderRef.toUpperCase() === clean) ?? null;
-    if (local) return local;
+    if (local) {
+      const [hydrated] = await hydrateUserFieldsOnRecords([local], 'customerEmail');
+      return hydrated;
+    }
     return await fetchOrderViaFirestoreRestByRef(clean, bearerToken);
   }
   const snap = await db.collection('orders').where('orderRef', '==', clean).limit(1).get();
   if (snap.empty) return null;
-  return snap.docs[0].data() as OrderRecord;
+  const [hydrated] = await hydrateUserFieldsOnRecords(
+    [snap.docs[0].data() as OrderRecord],
+    'customerEmail'
+  );
+  return hydrated;
 }
 
 export async function getOrderById(
@@ -974,11 +1439,19 @@ export async function getOrderById(
   const db = getAdminDb();
   if (!db) {
     const local = readLocalStore().orders.find((o) => o.id === orderId) ?? null;
-    if (local) return local;
+    if (local) {
+      const [hydrated] = await hydrateUserFieldsOnRecords([local], 'customerEmail');
+      return hydrated;
+    }
     return await fetchOrderViaFirestoreRestById(orderId, bearerToken);
   }
   const snap = await db.collection('orders').doc(orderId).get();
-  return snap.exists ? (snap.data() as OrderRecord) : null;
+  if (!snap.exists) return null;
+  const [hydrated] = await hydrateUserFieldsOnRecords(
+    [snap.data() as OrderRecord],
+    'customerEmail'
+  );
+  return hydrated;
 }
 
 export async function updateOrderDetails(
@@ -1033,7 +1506,12 @@ export async function updateOrderDetails(
     return updated;
   }
 
-  await db.collection('orders').doc(orderId).set(updated);
+  const dbDoc = buildNormalizedDbDoc(
+    updated as unknown as Record<string, unknown>,
+    Boolean(updated.userId),
+    true
+  );
+  await db.collection('orders').doc(orderId).set(dbDoc);
   await appendAuditLog(
     orderId,
     actorEmail,
@@ -1248,8 +1726,13 @@ export async function markPaymentAndRecomputeOrder(params: {
       updatedAt: now,
     };
 
+    const dbOrderDoc = buildNormalizedDbDoc(
+      updatedOrder as unknown as Record<string, unknown>,
+      Boolean(updatedOrder.userId),
+      true
+    );
     tx.set(payRef, updatedPayment);
-    tx.set(orderRef, updatedOrder);
+    tx.set(orderRef, dbOrderDoc);
     const auditRef = orderRef.collection('audit').doc(`aud_${Date.now()}`);
     tx.set(auditRef, {
       id: auditRef.id,
@@ -1260,7 +1743,8 @@ export async function markPaymentAndRecomputeOrder(params: {
       createdAt: now,
     });
 
-    return { order: updatedOrder, payment: updatedPayment };
+    const [hydratedOrder] = await hydrateUserFieldsOnRecords([updatedOrder], 'customerEmail');
+    return { order: hydratedOrder, payment: updatedPayment };
   });
 }
 
@@ -1270,6 +1754,7 @@ export async function markPaymentAndRecomputeOrder(params: {
 
 export async function saveArtwork(artwork: ArtworkRecord): Promise<void> {
   const clean = stripUndefinedDeep(artwork);
+  invalidateCatalogueCache();
   const db = getAdminDb();
   if (!db) {
     const store = readLocalStore();
@@ -1284,6 +1769,7 @@ export async function saveArtwork(artwork: ArtworkRecord): Promise<void> {
 
 export async function saveGroup(group: GroupRecord): Promise<void> {
   const clean = stripUndefinedDeep(group);
+  invalidateCatalogueCache();
   const db = getAdminDb();
   if (!db) {
     const store = readLocalStore();
@@ -1297,6 +1783,7 @@ export async function saveGroup(group: GroupRecord): Promise<void> {
 }
 
 export async function deleteGroup(id: string): Promise<void> {
+  invalidateCatalogueCache();
   const db = getAdminDb();
   if (!db) {
     const store = readLocalStore();
@@ -1309,6 +1796,7 @@ export async function deleteGroup(id: string): Promise<void> {
 
 export async function saveCustomCategory(cat: CustomCategoryRecord): Promise<void> {
   const clean = stripUndefinedDeep(cat);
+  invalidateCatalogueCache();
   const db = getAdminDb();
   if (!db) {
     const store = readLocalStore();
@@ -1322,6 +1810,7 @@ export async function saveCustomCategory(cat: CustomCategoryRecord): Promise<voi
 }
 
 export async function deleteCustomCategory(id: string): Promise<void> {
+  invalidateCatalogueCache();
   const db = getAdminDb();
   if (!db) {
     const store = readLocalStore();
@@ -1334,6 +1823,7 @@ export async function deleteCustomCategory(id: string): Promise<void> {
 
 export async function saveTheme(theme: ThemeRecord): Promise<void> {
   const clean = stripUndefinedDeep(theme);
+  invalidateCatalogueCache();
   const db = getAdminDb();
   if (!db) {
     const store = readLocalStore();
@@ -1348,6 +1838,7 @@ export async function saveTheme(theme: ThemeRecord): Promise<void> {
 
 export async function saveSubtype(subtype: SubtypeRecord): Promise<void> {
   const clean = stripUndefinedDeep(subtype);
+  invalidateCatalogueCache();
   const db = getAdminDb();
   if (!db) {
     const store = readLocalStore();
@@ -1362,6 +1853,7 @@ export async function saveSubtype(subtype: SubtypeRecord): Promise<void> {
 }
 
 export async function deleteSubtype(id: string): Promise<void> {
+  invalidateCatalogueCache();
   const db = getAdminDb();
   if (!db) {
     const store = readLocalStore();
@@ -1374,6 +1866,7 @@ export async function deleteSubtype(id: string): Promise<void> {
 
 export async function saveSizes(sizes: MasterSize[]): Promise<void> {
   const clean = stripUndefinedDeep(sizes);
+  invalidateCatalogueCache();
   const db = getAdminDb();
   if (!db) {
     const store = readLocalStore();
@@ -1388,20 +1881,42 @@ export async function saveSizes(sizes: MasterSize[]): Promise<void> {
   await batch.commit();
 }
 
-export async function saveSiteSettings(settings: SiteSettingsHome): Promise<void> {
-  const clean = stripUndefinedDeep(settings);
+export async function saveSiteSettings(
+  settings: SiteSettingsHome,
+  options?: { resetToDefaultRule?: boolean }
+): Promise<void> {
+  if (options?.resetToDefaultRule) {
+    setUseDefaultSettingsRule(true);
+    invalidateSiteSettingsCache();
+    return;
+  }
+
+  setUseDefaultSettingsRule(false);
+  const clean = stripUndefinedDeep({
+    ...settings,
+    useDefaultSettingsRule: false,
+  });
   const db = getAdminDb();
   if (!db) {
     const store = readLocalStore();
     store.siteSettings = clean;
+    store.useDefaultSettingsRule = false;
     writeLocalStore(store);
+    invalidateSiteSettingsCache();
     return;
   }
   await db.collection('siteSettings').doc('home').set(clean);
+  if (isCacheEnabled()) {
+    getRepoCache().siteSettings = {
+      data: clean,
+      expiresAt: Date.now() + SETTINGS_CACHE_TTL_MS,
+    };
+  }
 }
 
 export async function saveWorkshopEvent(ev: WorkshopEventRecord): Promise<void> {
   const clean = stripUndefinedDeep(ev);
+  invalidateWorkshopsCache();
   const db = getAdminDb();
   if (!db) {
     const store = readLocalStore();
@@ -1416,6 +1931,7 @@ export async function saveWorkshopEvent(ev: WorkshopEventRecord): Promise<void> 
 
 export async function saveWorkshopConfig(config: WorkshopConfig): Promise<void> {
   const clean = stripUndefinedDeep(config);
+  invalidateWorkshopsCache();
   const db = getAdminDb();
   if (!db) {
     const store = readLocalStore();
@@ -1428,6 +1944,7 @@ export async function saveWorkshopConfig(config: WorkshopConfig): Promise<void> 
 
 export async function saveCity(city: CityRecord): Promise<void> {
   const clean = stripUndefinedDeep(city);
+  invalidateWorkshopsCache();
   const db = getAdminDb();
   if (!db) {
     const store = readLocalStore();
@@ -1441,6 +1958,7 @@ export async function saveCity(city: CityRecord): Promise<void> {
 }
 
 export async function deleteCity(id: string): Promise<void> {
+  invalidateWorkshopsCache();
   const db = getAdminDb();
   if (!db) {
     const store = readLocalStore();
@@ -1453,6 +1971,7 @@ export async function deleteCity(id: string): Promise<void> {
 
 export async function saveJournalPost(post: JournalPostRecord): Promise<void> {
   const clean = stripUndefinedDeep(post);
+  invalidateJournalCache();
   const db = getAdminDb();
   if (!db) {
     const store = readLocalStore();
@@ -1466,6 +1985,7 @@ export async function saveJournalPost(post: JournalPostRecord): Promise<void> {
 }
 
 export async function deleteArtwork(id: string): Promise<void> {
+  invalidateCatalogueCache();
   const db = getAdminDb();
   if (!db) {
     const store = readLocalStore();
@@ -1477,6 +1997,7 @@ export async function deleteArtwork(id: string): Promise<void> {
 }
 
 export async function deleteTheme(id: string): Promise<void> {
+  invalidateCatalogueCache();
   const db = getAdminDb();
   if (!db) {
     const store = readLocalStore();
@@ -1488,6 +2009,7 @@ export async function deleteTheme(id: string): Promise<void> {
 }
 
 export async function deleteWorkshopEvent(id: string): Promise<void> {
+  invalidateWorkshopsCache();
   const db = getAdminDb();
   if (!db) {
     const store = readLocalStore();
@@ -1499,6 +2021,7 @@ export async function deleteWorkshopEvent(id: string): Promise<void> {
 }
 
 export async function deleteJournalPost(id: string): Promise<void> {
+  invalidateJournalCache();
   const db = getAdminDb();
   if (!db) {
     const store = readLocalStore();
@@ -1529,6 +2052,31 @@ export async function listUsers(): Promise<UserProfileRecord[]> {
   }
   const snap = await db.collection('users').orderBy('lastLoginAt', 'desc').get();
   return snap.docs.map((d) => d.data() as UserProfileRecord);
+}
+
+export async function listAdminUsers(): Promise<UserProfileRecord[]> {
+  const db = getAdminDb();
+  if (!db) {
+    return readLocalStore().users.filter(
+      (u) => u.isAdmin || u.role === 'owner' || u.role === 'editor'
+    );
+  }
+  if (isCacheEnabled()) {
+    const cached = getRepoCache().adminUsers;
+    if (cached && cached.expiresAt > Date.now()) {
+      return cached.data;
+    }
+  }
+  // Query ONLY admin accounts (1-2 docs instead of full users collection)
+  const snap = await db.collection('users').where('isAdmin', '==', true).get();
+  const admins = snap.docs.map((d) => d.data() as UserProfileRecord);
+  if (isCacheEnabled()) {
+    getRepoCache().adminUsers = {
+      data: admins,
+      expiresAt: Date.now() + 2 * 60_000,
+    };
+  }
+  return admins;
 }
 
 export async function upsertUserOnSignIn(params: {
@@ -1622,6 +2170,7 @@ export async function upsertUserOnSignIn(params: {
   };
 
   await ref.set(profile, { merge: true });
+  invalidateUserProfileCache(params.uid);
   return { profile, isNewUser };
 }
 
@@ -1652,6 +2201,7 @@ export async function updateUserAdminAccess(params: {
   if (!snap.exists) return null;
   await ref.update({ isAdmin: params.isAdmin, role: nextRole });
   const updated = (await ref.get()).data() as UserProfileRecord;
+  invalidateUserProfileCache(params.uid);
   return updated;
 }
 
@@ -1750,23 +2300,184 @@ export async function updateUserSelfProfile(
   } else {
     await ref.set(stripUndefinedDeep(merged));
   }
+  invalidateUserProfileCache(uid);
   return merged;
 }
 
 export async function listEnquiriesForUser(uid: string, email?: string): Promise<EnquiryRecord[]> {
-  const all = await listEnquiries();
+  const db = getAdminDb();
+  if (!db) {
+    const all = await listEnquiries();
+    const cleanEmail = email?.trim().toLowerCase();
+    return all.filter(
+      (e) => e.userId === uid || (cleanEmail && e.email?.trim().toLowerCase() === cleanEmail)
+    );
+  }
+  const byUidSnap = await db.collection('enquiries').where('userId', '==', uid).get();
+  const map = new Map<string, EnquiryRecord>();
+  for (const d of byUidSnap.docs) {
+    const rec = d.data() as EnquiryRecord;
+    if (rec.type === 'order_request' || rec.type === 'consultation') {
+      map.set(rec.id, rec);
+    }
+  }
   const cleanEmail = email?.trim().toLowerCase();
-  return all.filter(
-    (e) => e.userId === uid || (cleanEmail && e.email?.trim().toLowerCase() === cleanEmail)
-  );
+  if (cleanEmail) {
+    const byEmailSnap = await db.collection('enquiries').where('email', '==', cleanEmail).get();
+    for (const d of byEmailSnap.docs) {
+      const rec = d.data() as EnquiryRecord;
+      if (!map.has(rec.id) && (rec.type === 'order_request' || rec.type === 'consultation')) {
+        map.set(rec.id, rec);
+      }
+    }
+  }
+  const hydrated = await hydrateUserFieldsOnRecords(Array.from(map.values()), 'email');
+  return hydrated.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 }
 
 export async function listOrdersForUser(uid: string, email?: string): Promise<OrderRecord[]> {
-  const all = await listOrders();
+  const db = getAdminDb();
+  if (!db) {
+    const all = await listOrders();
+    const cleanEmail = email?.trim().toLowerCase();
+    return all.filter(
+      (o) => o.userId === uid || (cleanEmail && o.customerEmail?.trim().toLowerCase() === cleanEmail)
+    );
+  }
+  const byUidSnap = await db.collection('orders').where('userId', '==', uid).get();
+  const map = new Map<string, OrderRecord>();
+  for (const d of byUidSnap.docs) {
+    const rec = d.data() as OrderRecord;
+    map.set(rec.id, rec);
+  }
   const cleanEmail = email?.trim().toLowerCase();
-  return all.filter(
-    (o) => o.userId === uid || (cleanEmail && o.customerEmail?.trim().toLowerCase() === cleanEmail)
-  );
+  if (cleanEmail) {
+    const byEmailSnap = await db.collection('orders').where('customerEmail', '==', cleanEmail).get();
+    for (const d of byEmailSnap.docs) {
+      const rec = d.data() as OrderRecord;
+      if (!map.has(rec.id)) map.set(rec.id, rec);
+    }
+  }
+  const hydrated = await hydrateUserFieldsOnRecords(Array.from(map.values()), 'customerEmail');
+  return hydrated.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+}
+
+export async function getArtworksByIds(ids: string[]): Promise<ArtworkRecord[]> {
+  const unique = Array.from(new Set(ids.map((i) => i.trim()).filter(Boolean)));
+  if (unique.length === 0) return [];
+  const db = getAdminDb();
+  if (!db) {
+    const all = await getAllCatalogueData(false);
+    const idSet = new Set(unique);
+    return all.artworks.filter((a) => idSet.has(a.id));
+  }
+  if (isCacheEnabled()) {
+    const cached = getRepoCache().cataloguePublic;
+    if (cached && cached.expiresAt > Date.now()) {
+      const idSet = new Set(unique);
+      return cached.data.artworks.filter((a) => idSet.has(a.id));
+    }
+  }
+  const out: ArtworkRecord[] = [];
+  for (let i = 0; i < unique.length; i += 100) {
+    const chunk = unique.slice(i, i + 100);
+    const snaps = await db.getAll(...chunk.map((id) => db.collection('artworks').doc(id)));
+    for (const s of snaps) {
+      if (s.exists) {
+        const art = s.data() as ArtworkRecord;
+        if (art.status === 'live' || art.status === 'coming_soon') out.push(art);
+      }
+    }
+  }
+  return out;
+}
+
+export async function getAdminDashboardSummary(): Promise<{
+  counts: AdminDashboardCounts;
+  orders: OrderRecord[];
+}> {
+  const db = getAdminDb();
+  if (!db) {
+    const store = readLocalStore();
+    const enquiries = store.enquiries.filter(
+      (e) => e.type === 'order_request' || e.type === 'consultation'
+    );
+    return {
+      counts: {
+        enquiriesTotal: enquiries.length,
+        enquiriesNew: enquiries.filter((e) => e.status === 'new').length,
+        enquiriesOrderRequest: enquiries.filter((e) => e.type === 'order_request').length,
+        enquiriesConsultation: enquiries.filter((e) => e.type === 'consultation').length,
+        workshopRegistrationsTotal: store.workshopRegistrations.length,
+        workshopRegistrationsNew: store.workshopRegistrations.filter((w) => w.status === 'new')
+          .length,
+        contactMessagesTotal: store.contactMessages.length,
+        contactMessagesNew: store.contactMessages.filter((c) => c.status === 'new').length,
+        artworksTotal: store.artworks.length,
+        artworksLive: store.artworks.filter((a) => a.status === 'live').length,
+        artworksComingSoon: store.artworks.filter((a) => a.status === 'coming_soon').length,
+        artworksDraft: store.artworks.filter((a) => a.status === 'draft').length,
+        usersTotal: store.users.length,
+        mediaAssetsTotal: store.mediaAssets.length,
+      },
+      orders: await listOrders(),
+    };
+  }
+
+  // Aggregation count() queries cost 1 read per up to 1000 index entries instead of reading every full doc
+  const [
+    enqTotalSnap,
+    enqNewSnap,
+    enqOrderReqSnap,
+    enqConsultSnap,
+    wsTotalSnap,
+    wsNewSnap,
+    cmTotalSnap,
+    cmNewSnap,
+    artTotalSnap,
+    artLiveSnap,
+    artSoonSnap,
+    artDraftSnap,
+    usersTotalSnap,
+    mediaTotalSnap,
+    orders,
+  ] = await Promise.all([
+    db.collection('enquiries').count().get(),
+    db.collection('enquiries').where('status', '==', 'new').count().get(),
+    db.collection('enquiries').where('type', '==', 'order_request').count().get(),
+    db.collection('enquiries').where('type', '==', 'consultation').count().get(),
+    db.collection('workshopRegistrations').count().get(),
+    db.collection('workshopRegistrations').where('status', '==', 'new').count().get(),
+    db.collection('contactMessages').count().get(),
+    db.collection('contactMessages').where('status', '==', 'new').count().get(),
+    db.collection('artworks').count().get(),
+    db.collection('artworks').where('status', '==', 'live').count().get(),
+    db.collection('artworks').where('status', '==', 'coming_soon').count().get(),
+    db.collection('artworks').where('status', '==', 'draft').count().get(),
+    db.collection('users').count().get(),
+    db.collection('mediaAssets').count().get(),
+    listOrders(),
+  ]);
+
+  return {
+    counts: {
+      enquiriesTotal: enqTotalSnap.data().count,
+      enquiriesNew: enqNewSnap.data().count,
+      enquiriesOrderRequest: enqOrderReqSnap.data().count,
+      enquiriesConsultation: enqConsultSnap.data().count,
+      workshopRegistrationsTotal: wsTotalSnap.data().count,
+      workshopRegistrationsNew: wsNewSnap.data().count,
+      contactMessagesTotal: cmTotalSnap.data().count,
+      contactMessagesNew: cmNewSnap.data().count,
+      artworksTotal: artTotalSnap.data().count,
+      artworksLive: artLiveSnap.data().count,
+      artworksComingSoon: artSoonSnap.data().count,
+      artworksDraft: artDraftSnap.data().count,
+      usersTotal: usersTotalSnap.data().count,
+      mediaAssetsTotal: mediaTotalSnap.data().count,
+    },
+    orders,
+  };
 }
 
 export async function saveMediaAsset(asset: MediaAssetRecord): Promise<void> {
@@ -1862,7 +2573,6 @@ export async function seedAllDataToFirestore(options?: {
     citySnap,
     jSnap,
     wsCfgSnap,
-    settingsSnap,
   ] = onlyMissing
     ? await Promise.all([
         db.collection('groups').get(),
@@ -1875,7 +2585,6 @@ export async function seedAllDataToFirestore(options?: {
         db.collection('cities').get(),
         db.collection('journal').get(),
         db.collection('workshops').doc('config').get(),
-        db.collection('siteSettings').doc('home').get(),
       ])
     : [];
 
@@ -1953,10 +2662,7 @@ export async function seedAllDataToFirestore(options?: {
     batch.set(db.collection('workshops').doc('config'), stripUndefinedDeep(SEED_WORKSHOP_CONFIG));
     writes++;
   }
-  if (!onlyMissing || !settingsSnap?.exists) {
-    batch.set(db.collection('siteSettings').doc('home'), stripUndefinedDeep(SEED_SITE_SETTINGS));
-    writes++;
-  }
+  // Never seed siteSettings/home when Default Rule is ON (settings stay hardcoded with 0 DB reads/writes)
 
   const nowIso = new Date().toISOString();
   batch.set(
@@ -1969,6 +2675,9 @@ export async function seedAllDataToFirestore(options?: {
   if (writes > 0) {
     await batch.commit();
   }
+  invalidateCatalogueCache();
+  invalidateWorkshopsCache();
+  invalidateJournalCache();
 
   return {
     seeded: true,

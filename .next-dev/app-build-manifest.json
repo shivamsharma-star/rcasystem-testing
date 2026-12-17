@@ -26,45 +26,50 @@
       "static/chunks/main-app.js",
       "static/chunks/app/page.js"
     ],
-    "/_not-found/page": [
+    "/api/media/drive/[fileId]/route": [
       "static/chunks/webpack.js",
       "static/chunks/main-app.js",
-      "static/chunks/app/_not-found/page.js"
-    ],
-    "/api/instagram/resolve/route": [
-      "static/chunks/webpack.js",
-      "static/chunks/main-app.js",
-      "static/chunks/app/api/instagram/resolve/route.js"
-    ],
-    "/api/auth/sync-user/route": [
-      "static/chunks/webpack.js",
-      "static/chunks/main-app.js",
-      "static/chunks/app/api/auth/sync-user/route.js"
-    ],
-    "/api/user/dashboard/route": [
-      "static/chunks/webpack.js",
-      "static/chunks/main-app.js",
-      "static/chunks/app/api/user/dashboard/route.js"
+      "static/chunks/app/api/media/drive/[fileId]/route.js"
     ],
     "/collections/[groupSlug]/loading": [
       "static/chunks/webpack.js",
       "static/chunks/main-app.js",
       "static/chunks/app/collections/[groupSlug]/loading.js"
     ],
-    "/collections/[groupSlug]/[themeSlug]/page": [
+    "/collections/[groupSlug]/page": [
       "static/chunks/webpack.js",
       "static/chunks/main-app.js",
-      "static/chunks/app/collections/[groupSlug]/[themeSlug]/page.js"
+      "static/chunks/app/collections/[groupSlug]/page.js"
     ],
-    "/artworks/[slug]/loading": [
+    "/api/auth/sync-user/route": [
       "static/chunks/webpack.js",
       "static/chunks/main-app.js",
-      "static/chunks/app/artworks/[slug]/loading.js"
+      "static/chunks/app/api/auth/sync-user/route.js"
     ],
-    "/artworks/[slug]/page": [
+    "/admin/loading": [
       "static/chunks/webpack.js",
       "static/chunks/main-app.js",
-      "static/chunks/app/artworks/[slug]/page.js"
+      "static/chunks/app/admin/loading.js"
+    ],
+    "/admin/page": [
+      "static/chunks/webpack.js",
+      "static/chunks/main-app.js",
+      "static/chunks/app/admin/page.js"
+    ],
+    "/api/admin/[resource]/route": [
+      "static/chunks/webpack.js",
+      "static/chunks/main-app.js",
+      "static/chunks/app/api/admin/[resource]/route.js"
+    ],
+    "/api/instagram/resolve/route": [
+      "static/chunks/webpack.js",
+      "static/chunks/main-app.js",
+      "static/chunks/app/api/instagram/resolve/route.js"
+    ],
+    "/api/admin/google-drive/route": [
+      "static/chunks/webpack.js",
+      "static/chunks/main-app.js",
+      "static/chunks/app/api/admin/google-drive/route.js"
     ]
   }
 }

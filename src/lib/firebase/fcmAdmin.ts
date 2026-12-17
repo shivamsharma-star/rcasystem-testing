@@ -1,6 +1,6 @@
 import { getMessaging } from 'firebase-admin/messaging';
-import { getAllowlistedAdminEmails, getFirebaseAdminApp } from '@/lib/firebase/admin';
-import { getSiteSettings, listUsers } from '@/lib/firebase/repository';
+import { getFirebaseAdminApp } from '@/lib/firebase/admin';
+import { getSiteSettings, listAdminUsers } from '@/lib/firebase/repository';
 
 export async function sendAdminFcmPushNotification(params: {
   title: string;
@@ -18,17 +18,11 @@ export async function sendAdminFcmPushNotification(params: {
       return { sent: 0, failed: 0, skipped: 'fcm_disabled_by_admin' };
     }
 
-    const users = await listUsers();
-    const allowlisted = new Set(getAllowlistedAdminEmails());
+    // Read ONLY admin accounts instead of scanning every customer user doc
+    const adminUsers = await listAdminUsers();
     const tokenSet = new Set<string>();
 
-    for (const user of users) {
-      const isAdminUser =
-        Boolean(user.isAdmin) ||
-        user.role === 'owner' ||
-        user.role === 'editor' ||
-        (user.email && allowlisted.has(user.email.toLowerCase()));
-      if (!isAdminUser) continue;
+    for (const user of adminUsers) {
       for (const token of user.fcmTokens || []) {
         if (typeof token === 'string' && token.trim().length > 10) {
           tokenSet.add(token.trim());

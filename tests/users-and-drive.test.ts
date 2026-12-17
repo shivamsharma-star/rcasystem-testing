@@ -5,16 +5,21 @@ import path from 'node:path';
 import {
   createContactMessage,
   createEnquiry,
+  createOrder,
   createWorkshopRegistration,
   deleteArtwork,
+  getAdminDashboardSummary,
   getAllCatalogueData,
   getJournalPosts,
+  getOrderByRef,
   getSiteSettings,
+  getUseDefaultSettingsRule,
   getUserProfile,
   getWorkshopsData,
   listContactMessages,
   listEnquiries,
   listEnquiriesForUser,
+  listOrders,
   listWorkshopRegistrations,
   saveArtwork,
   saveGroup,
@@ -30,6 +35,7 @@ import {
   updateWorkshopRegistrationStatus,
   upsertUserOnSignIn,
 } from '../src/lib/firebase/repository';
+import { SEED_SITE_SETTINGS } from '../src/data/seed';
 
 const LOCAL_STORE = path.join(process.cwd(), '.rca-local-store.json');
 
@@ -225,6 +231,166 @@ test('catalogue, site settings, journal, and workshops edits persist and are not
     await deleteArtwork(firstArt.id);
     const afterDelete = await getAllCatalogueData(true);
     assert.equal(afterDelete.artworks.some((a) => a.id === firstArt.id), false);
+  } finally {
+    if (fs.existsSync(LOCAL_STORE)) fs.unlinkSync(LOCAL_STORE);
+  }
+});
+
+test('Default Rule uses hardcoded settings and resetToDefaultRule restores defaults', async () => {
+  if (fs.existsSync(LOCAL_STORE)) fs.unlinkSync(LOCAL_STORE);
+
+  try {
+    assert.equal(getUseDefaultSettingsRule(), true);
+    const defaults = await getSiteSettings();
+    assert.equal(defaults.brandName, SEED_SITE_SETTINGS.brandName);
+    assert.equal(defaults.useDefaultSettingsRule, true);
+
+    await saveSiteSettings(
+      { ...defaults, brandName: 'Custom Brand Test', useDefaultSettingsRule: false },
+      { resetToDefaultRule: false }
+    );
+    assert.equal(getUseDefaultSettingsRule(), false);
+    const custom = await getSiteSettings();
+    assert.equal(custom.brandName, 'Custom Brand Test');
+
+    await saveSiteSettings(defaults, { resetToDefaultRule: true });
+    assert.equal(getUseDefaultSettingsRule(), true);
+    const restored = await getSiteSettings();
+    assert.equal(restored.brandName, SEED_SITE_SETTINGS.brandName);
+  } finally {
+    if (fs.existsSync(LOCAL_STORE)) fs.unlinkSync(LOCAL_STORE);
+  }
+});
+
+test('userId reference avoids storing duplicate name/email and hydrates dynamically on read', async () => {
+  if (fs.existsSync(LOCAL_STORE)) fs.unlinkSync(LOCAL_STORE);
+
+  try {
+    await upsertUserOnSignIn({
+      uid: 'uid_norm_1',
+      email: 'meera@example.com',
+      displayName: 'Meera Kapoor',
+      allowlistedAdmin: false,
+    });
+
+    const enq = await createEnquiry({
+      type: 'order_request',
+      userId: 'uid_norm_1',
+      customerName: 'Meera Kapoor',
+      instagramId: '@meera',
+      whatsappNumber: '+91 9876543210',
+      email: 'meera@example.com',
+      deliveryName: 'Meera Kapoor',
+      deliveryAddress: '45 Lavelle Road, Bengaluru',
+      pincode: '560001',
+      city: 'Bengaluru',
+      state: 'Karnataka',
+      deliveryPhone: '+91 9876543210',
+      items: [
+        {
+          artworkId: 'lotus-pond-signature',
+          artworkName: 'Lotus Pond',
+          themeName: 'Lotus Pond',
+          variantId: 'v1',
+          sizeInches: '24 x 36 in',
+          quantity: 1,
+        },
+      ],
+      customizationNotes: 'Warm gold accent',
+      expectedDeliveryDate: 'N/A',
+      consentGiven: true,
+    });
+
+    const wsReg = await createWorkshopRegistration({
+      userId: 'uid_norm_1',
+      eventId: 'ws_1',
+      eventTitle: 'Resin Ocean Workshop',
+      workshopType: 'offline',
+      city: 'Bengaluru',
+      eventDate: '2026-12-28',
+      customerName: 'Meera Kapoor',
+      email: 'meera@example.com',
+      whatsappNumber: '+91 9876543210',
+      notes: '1 seat',
+    });
+
+    const cMsg = await createContactMessage({
+      userId: 'uid_norm_1',
+      customerName: 'Meera Kapoor',
+      email: 'meera@example.com',
+      whatsappNumber: '+91 9876543210',
+      subject: 'Commission Query',
+      message: 'Looking for custom 36x48 wall art.',
+    });
+
+    const order = await createOrder({
+      enquiryId: enq.id,
+      userId: 'uid_norm_1',
+      customerName: 'Meera Kapoor',
+      customerEmail: 'meera@example.com',
+      instagramId: '@meera',
+      whatsappNumber: '+91 9876543210',
+      deliveryName: 'Meera Kapoor',
+      deliveryAddress: '45 Lavelle Road, Bengaluru',
+      pincode: '560001',
+      city: 'Bengaluru',
+      state: 'Karnataka',
+      deliveryPhone: '+91 9876543210',
+      items: [
+        {
+          artworkId: 'lotus-pond-signature',
+          artworkName: 'Lotus Pond',
+          themeName: 'Lotus Pond',
+          variantId: 'v1',
+          sizeInches: '24 x 36 in',
+          quantity: 1,
+          unitAmountInr: 25000,
+        },
+      ],
+      shippingInr: 1000,
+      discountInr: 0,
+      notes: 'Test order',
+      actorEmail: 'admin@example.com',
+    });
+
+    const raw = JSON.parse(fs.readFileSync(LOCAL_STORE, 'utf8')) as {
+      enquiries: Record<string, unknown>[];
+      workshopRegistrations: Record<string, unknown>[];
+      contactMessages: Record<string, unknown>[];
+      orders: Record<string, unknown>[];
+    };
+
+    assert.equal(raw.enquiries.find((r) => r.id === enq.id)?.customerName, undefined);
+    assert.equal(raw.enquiries.find((r) => r.id === enq.id)?.email, undefined);
+    assert.equal(raw.workshopRegistrations.find((r) => r.id === wsReg.id)?.customerName, undefined);
+    assert.equal(raw.workshopRegistrations.find((r) => r.id === wsReg.id)?.email, undefined);
+    assert.equal(raw.contactMessages.find((r) => r.id === cMsg.id)?.customerName, undefined);
+    assert.equal(raw.contactMessages.find((r) => r.id === cMsg.id)?.email, undefined);
+    assert.equal(raw.orders.find((r) => r.id === order.id)?.customerName, undefined);
+    assert.equal(raw.orders.find((r) => r.id === order.id)?.customerEmail, undefined);
+
+    const enquiries = await listEnquiries();
+    const wsRegs = await listWorkshopRegistrations();
+    const contacts = await listContactMessages();
+    const orders = await listOrders();
+    const fetchedOrder = await getOrderByRef(order.orderRef);
+
+    assert.equal(enquiries[0].customerName, 'Meera Kapoor');
+    assert.equal(enquiries[0].email, 'meera@example.com');
+    assert.equal(wsRegs[0].customerName, 'Meera Kapoor');
+    assert.equal(wsRegs[0].email, 'meera@example.com');
+    assert.equal(contacts[0].customerName, 'Meera Kapoor');
+    assert.equal(contacts[0].email, 'meera@example.com');
+    assert.equal(orders[0].customerName, 'Meera Kapoor');
+    assert.equal(orders[0].customerEmail, 'meera@example.com');
+    assert.equal(fetchedOrder?.customerName, 'Meera Kapoor');
+    assert.equal(fetchedOrder?.customerEmail, 'meera@example.com');
+
+    const summary = await getAdminDashboardSummary();
+    assert.equal(summary.counts.enquiriesTotal, 1);
+    assert.equal(summary.counts.workshopRegistrationsTotal, 1);
+    assert.equal(summary.counts.contactMessagesTotal, 1);
+    assert.equal(summary.orders.length, 1);
   } finally {
     if (fs.existsSync(LOCAL_STORE)) fs.unlinkSync(LOCAL_STORE);
   }

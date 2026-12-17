@@ -20,18 +20,20 @@ import {
   deleteSubtype,
   deleteTheme,
   deleteWorkshopEvent,
+  getAdminDashboardSummary,
   getAllCatalogueData,
   getJournalPosts,
   getOrderById,
   getSiteSettings,
+  getUseDefaultSettingsRule,
   getWorkshopsData,
   hydrateOrderInLocalStore,
+  listAdminUsers,
   listContactMessages,
   listEnquiries,
   listMediaAssets,
   listOrderAuditLogs,
-  listOrderPayments,
-  listOrders,
+  listOrdersWithPayments,
   listUsers,
   listWorkshopRegistrations,
   markPaymentAndRecomputeOrder,
@@ -84,6 +86,139 @@ export async function GET(
     }
 
     const { resource } = await params;
+    const noStoreHeaders = {
+      'Cache-Control': 'no-store, no-cache, must-revalidate, max-age=0',
+    };
+
+    if (resource === 'dashboard') {
+      const bearerToken = request.headers.get('authorization')?.replace(/^Bearer\s+/i, '');
+      const googleAccessToken = request.headers.get('x-google-drive-token') || undefined;
+      const [summary, googleDriveReady] = await Promise.all([
+        getAdminDashboardSummary(),
+        isGoogleDriveConfiguredAsync(bearerToken, googleAccessToken),
+      ]);
+      return NextResponse.json(
+        {
+          actor,
+          integrations: {
+            firebaseAdmin: isFirebaseAdminConfigured,
+            googleDrive: googleDriveReady,
+            razorpay: isRazorpayConfigured,
+            mailer: Boolean(
+              process.env.RESEND_API_KEY || (process.env.SMTP_USER && process.env.SMTP_PASS)
+            ),
+          },
+          useDefaultSettingsRule: getUseDefaultSettingsRule(),
+          counts: summary.counts,
+          orders: summary.orders.map((o) => ({ ...o, payments: [], audit: [] })),
+        },
+        { headers: noStoreHeaders }
+      );
+    }
+
+    if (resource === 'enquiries') {
+      return NextResponse.json(
+        { enquiries: await listEnquiries() },
+        { headers: noStoreHeaders }
+      );
+    }
+
+    if (resource === 'workshop-registrations') {
+      const [workshopRegistrations, workshops] = await Promise.all([
+        listWorkshopRegistrations(),
+        getWorkshopsData(true),
+      ]);
+      return NextResponse.json(
+        { workshopRegistrations, workshops },
+        { headers: noStoreHeaders }
+      );
+    }
+
+    if (resource === 'contact-messages') {
+      return NextResponse.json(
+        { contactMessages: await listContactMessages() },
+        { headers: noStoreHeaders }
+      );
+    }
+
+    if (resource === 'orders') {
+      return NextResponse.json(
+        { orders: await listOrdersWithPayments() },
+        { headers: noStoreHeaders }
+      );
+    }
+
+    if (resource === 'order-audit') {
+      const url = new URL(request.url);
+      const orderId = url.searchParams.get('orderId') || '';
+      if (!orderId) {
+        return NextResponse.json({ error: 'orderId is required' }, { status: 400 });
+      }
+      return NextResponse.json(
+        { audit: await listOrderAuditLogs(orderId) },
+        { headers: noStoreHeaders }
+      );
+    }
+
+    if (resource === 'catalogue') {
+      return NextResponse.json(
+        { catalogue: await getAllCatalogueData(true) },
+        { headers: noStoreHeaders }
+      );
+    }
+
+    if (resource === 'journal') {
+      return NextResponse.json(
+        { journal: await getJournalPosts(true) },
+        { headers: noStoreHeaders }
+      );
+    }
+
+    if (resource === 'workshops') {
+      return NextResponse.json(
+        { workshops: await getWorkshopsData(true) },
+        { headers: noStoreHeaders }
+      );
+    }
+
+    if (resource === 'users') {
+      return NextResponse.json(
+        { users: await listUsers() },
+        { headers: noStoreHeaders }
+      );
+    }
+
+    if (resource === 'settings') {
+      const [siteSettings, adminUsers] = await Promise.all([
+        getSiteSettings(),
+        listAdminUsers(),
+      ]);
+      return NextResponse.json(
+        {
+          siteSettings,
+          useDefaultSettingsRule: getUseDefaultSettingsRule(),
+          adminUsers,
+        },
+        { headers: noStoreHeaders }
+      );
+    }
+
+    if (resource === 'media-assets') {
+      const bearerToken = request.headers.get('authorization')?.replace(/^Bearer\s+/i, '');
+      const googleAccessToken = request.headers.get('x-google-drive-token') || undefined;
+      const [mediaAssets, googleDriveReady] = await Promise.all([
+        listMediaAssets(),
+        isGoogleDriveConfiguredAsync(bearerToken, googleAccessToken),
+      ]);
+      return NextResponse.json(
+        {
+          mediaAssets,
+          googleDrive: googleDriveReady,
+        },
+        { headers: noStoreHeaders }
+      );
+    }
+
     if (resource !== 'overview') {
       return NextResponse.json({ error: 'Unknown resource' }, { status: 404 });
     }
@@ -96,7 +231,7 @@ export async function GET(
       journal,
       siteSettings,
       enquiries,
-      ordersRaw,
+      orders,
       users,
       mediaAssets,
     ] = await Promise.all([
@@ -107,18 +242,10 @@ export async function GET(
       getJournalPosts(true),
       getSiteSettings(),
       listEnquiries(),
-      listOrders(),
+      listOrdersWithPayments(),
       listUsers(),
       listMediaAssets(),
     ]);
-
-    const orders = await Promise.all(
-      ordersRaw.map(async (order) => ({
-        ...order,
-        payments: await listOrderPayments(order.id),
-        audit: await listOrderAuditLogs(order.id),
-      }))
-    );
 
     const bearerToken = request.headers.get('authorization')?.replace(/^Bearer\s+/i, '');
     const googleAccessToken = request.headers.get('x-google-drive-token') || undefined;
@@ -135,6 +262,7 @@ export async function GET(
             process.env.RESEND_API_KEY || (process.env.SMTP_USER && process.env.SMTP_PASS)
           ),
         },
+        useDefaultSettingsRule: getUseDefaultSettingsRule(),
         catalogue,
         workshops,
         workshopRegistrations,
@@ -146,11 +274,7 @@ export async function GET(
         users,
         mediaAssets,
       },
-      {
-        headers: {
-          'Cache-Control': 'no-store, no-cache, must-revalidate, max-age=0',
-        },
-      }
+      { headers: noStoreHeaders }
     );
   } catch (err: unknown) {
     console.error('GET /api/admin/[resource] error:', err);
@@ -375,8 +499,19 @@ export async function POST(
     }
 
     if (resource === 'settings') {
-      await saveSiteSettings(body.data as SiteSettingsHome);
-      return NextResponse.json({ ok: true });
+      const useDefaultRule =
+        typeof body.useDefaultSettingsRule === 'boolean'
+          ? body.useDefaultSettingsRule
+          : (body.data as SiteSettingsHome | undefined)?.useDefaultSettingsRule;
+      await saveSiteSettings(
+        (body.data || {}) as SiteSettingsHome,
+        useDefaultRule === true ? { resetToDefaultRule: true } : { resetToDefaultRule: false }
+      );
+      return NextResponse.json({
+        ok: true,
+        useDefaultSettingsRule: getUseDefaultSettingsRule(),
+        siteSettings: await getSiteSettings(),
+      });
     }
 
     if (resource === 'roles') {

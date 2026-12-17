@@ -362,6 +362,7 @@ export interface VisualizerMediumItem {
 }
 
 export interface SiteSettingsHome {
+  useDefaultSettingsRule?: boolean;
   brandName: string;
   brandTagline: string;
   brandLogoUrl?: string | null;
@@ -629,4 +630,21 @@ export interface GoogleDriveRuntimeConfig {
   folderId?: string;
   updatedAt: string;
   updatedBy?: string;
+}
+
+export interface AdminDashboardCounts {
+  enquiriesTotal: number;
+  enquiriesNew: number;
+  enquiriesOrderRequest: number;
+  enquiriesConsultation: number;
+  workshopRegistrationsTotal: number;
+  workshopRegistrationsNew: number;
+  contactMessagesTotal: number;
+  contactMessagesNew: number;
+  artworksTotal: number;
+  artworksLive: number;
+  artworksComingSoon: number;
+  artworksDraft: number;
+  usersTotal: number;
+  mediaAssetsTotal: number;
 }

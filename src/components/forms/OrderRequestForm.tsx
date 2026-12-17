@@ -233,12 +233,16 @@ export function OrderRequestForm({
           consentGiven,
         }),
       });
-      const json = (await res.json()) as { id?: string; error?: string };
+      const json = (await res.json()) as {
+        id?: string;
+        error?: string;
+        persistedToFirestore?: boolean;
+      };
       if (!res.ok) {
         setError(json.error || 'Please review all required fields.');
       } else {
         const enquiryId = json.id || `enq_${Date.now()}`;
-        if (user?.uid) {
+        if (user?.uid && !json.persistedToFirestore) {
           try {
             await saveEnquiryDirectToFirestore({
               id: enquiryId,
