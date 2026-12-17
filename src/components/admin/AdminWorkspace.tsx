@@ -43,12 +43,16 @@ import { parseInstagramReel } from '@/lib/instagram';
 import { resolveMediaUrl } from '@/lib/mediaUrl';
 import { ShimmerBlock } from '@/components/ui/Shimmer';
 import { AdminAnalytics } from './AdminAnalytics';
-import { AdminJournalSection } from './AdminJournalSection';
-import { AdminCatalogueSection } from './AdminCatalogueSection';
+import { AdminJournalSection, type JournalSubTab } from './AdminJournalSection';
+import {
+  AdminCatalogueSection,
+  type CataloguePartKey,
+  type CatalogueSubTab,
+} from './AdminCatalogueSection';
 import { AdminFormBuilderSection } from './AdminFormBuilderSection';
 import { AdminGoogleDriveBar } from './AdminGoogleDriveBar';
 import { AdminSettingsNotificationsSection } from './AdminSettingsNotificationsSection';
-import { AdminWorkshopsSection } from './AdminWorkshopsSection';
+import { AdminWorkshopsSection, type WorkshopSubTab } from './AdminWorkshopsSection';
 import { CloudMediaPickerModal } from './CloudMediaPickerModal';
 import { ExportButtons } from './ExportButtons';
 import {
@@ -138,6 +142,9 @@ interface OverviewPayload {
     mailer: boolean;
   };
   useDefaultSettingsRule?: boolean;
+  useHardcodedAbout?: boolean;
+  useHardcodedReels?: boolean;
+  useHardcodedJournalCopy?: boolean;
   counts?: AdminDashboardCounts;
   catalogue: {
     groups: GroupRecord[];
@@ -174,7 +181,10 @@ type AdminSectionKey =
   | 'workshops'
   | 'users'
   | 'settings'
+  | 'settings-admins'
   | 'media-assets';
+
+type HeroReelsSubTab = 'about' | 'reels' | 'branding' | 'hero' | 'visualizer' | 'cloud_vault';
 
 const TAB_REQUIRED_SECTIONS: Record<AdminTab, AdminSectionKey[]> = {
   dashboard: ['dashboard'],
@@ -182,21 +192,24 @@ const TAB_REQUIRED_SECTIONS: Record<AdminTab, AdminSectionKey[]> = {
   workshop_registrations: ['workshop-registrations'],
   contact_messages: ['contact-messages'],
   orders: ['orders'],
-  catalogue: ['catalogue'],
+  catalogue: [],
   journal: ['journal'],
-  workshops: ['workshops'],
+  workshops: [],
   form_builder: ['settings'],
   users: ['users'],
   email_users: ['users'],
-  hero_reels: ['settings', 'media-assets'],
-  settings: ['settings'],
-  launch: ['catalogue'],
+  hero_reels: ['settings'],
+  settings: ['settings-admins'],
+  launch: [],
 };
 
 function createEmptyOverviewPayload(actorEmail: string): OverviewPayload {
   return {
     actor: { email: actorEmail, role: 'owner' },
     useDefaultSettingsRule: true,
+    useHardcodedAbout: true,
+    useHardcodedReels: true,
+    useHardcodedJournalCopy: true,
     catalogue: {
       groups: [],
       themes: [],
@@ -370,6 +383,10 @@ export function AdminWorkspace() {
   >(null);
   const [settingsDirty, setSettingsDirty] = useState(false);
   const [savingSettings, setSavingSettings] = useState(false);
+  const [heroReelsSubTab, setHeroReelsSubTab] = useState<HeroReelsSubTab>('about');
+  const [catalogueSubTab, setCatalogueSubTab] = useState<CatalogueSubTab>('artworks');
+  const [workshopsSubTab, setWorkshopsSubTab] = useState<WorkshopSubTab>('events');
+  const [loadingSubTab, setLoadingSubTab] = useState(false);
 
   // Email Composer & Users selection
   const [emailAudience, setEmailAudience] = useState<'single' | 'all_users' | 'selected'>('single');
@@ -381,6 +398,8 @@ export function AdminWorkspace() {
 
   const isAuthorizedStaff = isAdmin && (Boolean(user) || Boolean(previewStaffEmail));
   const loadedSectionsRef = useRef<Set<AdminSectionKey>>(new Set());
+  const loadedCataloguePartsRef = useRef<Set<CataloguePartKey>>(new Set());
+  const loadedWorkshopPartsRef = useRef<Set<WorkshopSubTab>>(new Set());
   const dataRef = useRef<OverviewPayload | null>(null);
   dataRef.current = data;
 
@@ -481,16 +500,29 @@ export function AdminWorkspace() {
         if (fsUsers && fsUsers.length > 0) {
           return { users: fsUsers };
         }
-      } else if (section === 'settings') {
-        // Respect Default Rule: only read siteSettings/home from client Firestore if Default Rule is OFF
-        if (incoming.useDefaultSettingsRule === false) {
-          const fsSiteSettings = await fetchDocDirectFromFirestore<SiteSettingsHome>('siteSettings', 'home');
-          if (fsSiteSettings) {
-            return {
-              ...incoming,
-              siteSettings: { ...(incoming.siteSettings || SEED_SITE_SETTINGS), ...fsSiteSettings },
-            };
-          }
+      } else if (section === 'settings' || section === 'settings-admins') {
+        const fsSiteSettings = await fetchDocDirectFromFirestore<SiteSettingsHome>('siteSettings', 'home');
+        if (fsSiteSettings) {
+          return {
+            ...incoming,
+            useDefaultSettingsRule:
+              typeof fsSiteSettings.useDefaultSettingsRule === 'boolean'
+                ? fsSiteSettings.useDefaultSettingsRule
+                : incoming.useDefaultSettingsRule,
+            useHardcodedAbout:
+              typeof fsSiteSettings.useHardcodedAbout === 'boolean'
+                ? fsSiteSettings.useHardcodedAbout
+                : incoming.useHardcodedAbout,
+            useHardcodedReels:
+              typeof fsSiteSettings.useHardcodedReels === 'boolean'
+                ? fsSiteSettings.useHardcodedReels
+                : incoming.useHardcodedReels,
+            useHardcodedJournalCopy:
+              typeof fsSiteSettings.useHardcodedJournalCopy === 'boolean'
+                ? fsSiteSettings.useHardcodedJournalCopy
+                : incoming.useHardcodedJournalCopy,
+            siteSettings: { ...(incoming.siteSettings || SEED_SITE_SETTINGS), ...fsSiteSettings },
+          };
         }
       } else if (section === 'media-assets') {
         const fsMediaAssets = await listCollectionDirectFromFirestore<MediaAssetRecord>('mediaAssets');
@@ -510,7 +542,12 @@ export function AdminWorkspace() {
     async (sections: AdminSectionKey[], force = false) => {
       const toFetch = force
         ? sections
-        : sections.filter((s) => !loadedSectionsRef.current.has(s));
+        : sections.filter((s) => {
+            if (s === 'settings' && loadedSectionsRef.current.has('settings-admins')) {
+              return false;
+            }
+            return !loadedSectionsRef.current.has(s);
+          });
       if (toFetch.length === 0) return;
 
       setFetching(true);
@@ -519,7 +556,11 @@ export function AdminWorkspace() {
         const headers = await getAuthHeaders();
         const results = await Promise.all(
           toFetch.map(async (sec) => {
-            const res = await fetch(`/api/admin/${sec}`, { headers, cache: 'no-store' });
+            const endpoint =
+              sec === 'settings-admins'
+                ? '/api/admin/settings?includeAdmins=1'
+                : `/api/admin/${sec}`;
+            const res = await fetch(endpoint, { headers, cache: 'no-store' });
             if (!res.ok) {
               const j = (await res.json().catch(() => ({}))) as { error?: string };
               throw new Error(j.error || `Unable to load ${sec}`);
@@ -542,10 +583,22 @@ export function AdminWorkspace() {
             : createEmptyOverviewPayload(previewStaffEmail || user?.email || '');
           for (const { sec, payload, raw } of results) {
             loadedSectionsRef.current.add(sec);
+            if (sec === 'settings-admins') {
+              loadedSectionsRef.current.add('settings');
+            }
             if (payload.actor) next.actor = payload.actor;
             if (payload.integrations) next.integrations = payload.integrations;
             if (typeof payload.useDefaultSettingsRule === 'boolean') {
               next.useDefaultSettingsRule = payload.useDefaultSettingsRule;
+            }
+            if (typeof payload.useHardcodedAbout === 'boolean') {
+              next.useHardcodedAbout = payload.useHardcodedAbout;
+            }
+            if (typeof payload.useHardcodedReels === 'boolean') {
+              next.useHardcodedReels = payload.useHardcodedReels;
+            }
+            if (typeof payload.useHardcodedJournalCopy === 'boolean') {
+              next.useHardcodedJournalCopy = payload.useHardcodedJournalCopy;
             }
             if (payload.counts) next.counts = payload.counts;
             if (payload.catalogue) next.catalogue = payload.catalogue;
@@ -576,24 +629,223 @@ export function AdminWorkspace() {
     [getAuthHeaders, mergeClientFallbackForSection, previewStaffEmail, user?.email]
   );
 
+  const loadCatalogueParts = useCallback(
+    async (parts: CataloguePartKey[], force = false) => {
+      const toFetch = force
+        ? parts
+        : parts.filter((p) => !loadedCataloguePartsRef.current.has(p));
+      if (toFetch.length === 0) return;
+
+      setLoadingSubTab(true);
+      setError(null);
+      try {
+        const headers = await getAuthHeaders();
+        const res = await fetch(`/api/admin/catalogue?parts=${toFetch.join(',')}`, {
+          headers,
+          cache: 'no-store',
+        });
+        if (!res.ok) {
+          const j = (await res.json().catch(() => ({}))) as { error?: string };
+          throw new Error(j.error || 'Unable to load catalogue section');
+        }
+        const json = (await res.json()) as { catalogue?: Partial<OverviewPayload['catalogue']> };
+        const partial = json.catalogue || {};
+
+        const fbConfigured = Boolean(dataRef.current?.integrations?.firebaseAdmin);
+        if (user && !fbConfigured) {
+          const collectionMap: Record<CataloguePartKey, string> = {
+            artworks: 'artworks',
+            groups: 'groups',
+            themes: 'themes',
+            subtypes: 'subtypes',
+            custom_categories: 'customCategories',
+            sizes: 'sizes',
+          };
+          const fieldMap: Record<CataloguePartKey, keyof OverviewPayload['catalogue']> = {
+            artworks: 'artworks',
+            groups: 'groups',
+            themes: 'themes',
+            subtypes: 'subtypes',
+            custom_categories: 'customCategories',
+            sizes: 'sizes',
+          };
+          await Promise.all(
+            toFetch.map(async (p) => {
+              const items = await listCollectionDirectFromFirestore<Record<string, unknown>>(
+                collectionMap[p]
+              );
+              if (items && items.length > 0) {
+                (partial as Record<string, unknown>)[fieldMap[p]] = items;
+              }
+            })
+          );
+        }
+
+        for (const p of toFetch) loadedCataloguePartsRef.current.add(p);
+        setData((prev) => {
+          const next: OverviewPayload = prev
+            ? { ...prev }
+            : createEmptyOverviewPayload(previewStaffEmail || user?.email || '');
+          next.catalogue = {
+            ...next.catalogue,
+            ...(partial.groups ? { groups: partial.groups } : {}),
+            ...(partial.themes ? { themes: partial.themes } : {}),
+            ...(partial.artworks ? { artworks: partial.artworks } : {}),
+            ...(partial.sizes ? { sizes: partial.sizes } : {}),
+            ...(partial.customCategories ? { customCategories: partial.customCategories } : {}),
+            ...(partial.subtypes ? { subtypes: partial.subtypes } : {}),
+          };
+          return next;
+        });
+      } catch (err: unknown) {
+        setError(err instanceof Error ? err.message : 'Unable to load catalogue section.');
+      } finally {
+        setLoadingSubTab(false);
+      }
+    },
+    [getAuthHeaders, previewStaffEmail, user]
+  );
+
+  const loadWorkshopParts = useCallback(
+    async (parts: WorkshopSubTab[], force = false) => {
+      const toFetch = force
+        ? parts
+        : parts.filter((p) => !loadedWorkshopPartsRef.current.has(p));
+      if (toFetch.length === 0) return;
+
+      setLoadingSubTab(true);
+      setError(null);
+      try {
+        const headers = await getAuthHeaders();
+        const res = await fetch(`/api/admin/workshops?parts=${toFetch.join(',')}`, {
+          headers,
+          cache: 'no-store',
+        });
+        if (!res.ok) {
+          const j = (await res.json().catch(() => ({}))) as { error?: string };
+          throw new Error(j.error || 'Unable to load workshops section');
+        }
+        const json = (await res.json()) as { workshops?: Partial<OverviewPayload['workshops']> };
+        const partial = json.workshops || {};
+
+        const fbConfigured = Boolean(dataRef.current?.integrations?.firebaseAdmin);
+        if (user && !fbConfigured) {
+          if (toFetch.includes('config')) {
+            const fsCfg = await fetchDocDirectFromFirestore<WorkshopConfig>('workshops', 'config');
+            if (fsCfg) partial.config = { ...(partial.config || SEED_WORKSHOP_CONFIG), ...fsCfg };
+          }
+          if (toFetch.includes('events')) {
+            const fsEvs = await listCollectionDirectFromFirestore<WorkshopEventRecord>('workshopEvents');
+            if (fsEvs && fsEvs.length > 0) {
+              partial.events = fsEvs.sort((a, b) => a.date.localeCompare(b.date));
+            }
+          }
+          if (toFetch.includes('cities')) {
+            const fsCities = await listCollectionDirectFromFirestore<CityRecord>('cities');
+            if (fsCities && fsCities.length > 0) partial.cities = fsCities;
+          }
+        }
+
+        for (const p of toFetch) loadedWorkshopPartsRef.current.add(p);
+        setData((prev) => {
+          const next: OverviewPayload = prev
+            ? { ...prev }
+            : createEmptyOverviewPayload(previewStaffEmail || user?.email || '');
+          next.workshops = {
+            ...next.workshops,
+            ...(partial.config ? { config: partial.config } : {}),
+            ...(partial.cities ? { cities: partial.cities } : {}),
+            ...(partial.events ? { events: partial.events } : {}),
+          };
+          return next;
+        });
+      } catch (err: unknown) {
+        setError(err instanceof Error ? err.message : 'Unable to load workshops section.');
+      } finally {
+        setLoadingSubTab(false);
+      }
+    },
+    [getAuthHeaders, previewStaffEmail, user]
+  );
+
+  const cataloguePartsForSubTab = useCallback((sub: CatalogueSubTab): CataloguePartKey[] => {
+    if (sub === 'artworks') return ['artworks', 'themes'];
+    if (sub === 'groups') return ['groups'];
+    if (sub === 'themes') return ['themes', 'groups'];
+    if (sub === 'subtypes') return ['subtypes', 'groups', 'themes'];
+    if (sub === 'custom_categories') return ['custom_categories'];
+    return ['sizes'];
+  }, []);
+
   const refreshActiveTab = useCallback(async () => {
+    if (tab === 'catalogue') {
+      await loadCatalogueParts(cataloguePartsForSubTab(catalogueSubTab), true);
+      return;
+    }
+    if (tab === 'launch') {
+      await loadCatalogueParts(['themes'], true);
+      return;
+    }
+    if (tab === 'workshops') {
+      const parts: WorkshopSubTab[] =
+        workshopsSubTab === 'events' ? ['events', 'cities'] : [workshopsSubTab];
+      await loadWorkshopParts(parts, true);
+      return;
+    }
+    if (tab === 'hero_reels' && heroReelsSubTab === 'cloud_vault') {
+      await loadSections(['settings', 'media-assets'], true);
+      return;
+    }
     const sections = TAB_REQUIRED_SECTIONS[tab] || ['dashboard'];
     await loadSections(sections, true);
-  }, [loadSections, tab]);
+  }, [
+    cataloguePartsForSubTab,
+    catalogueSubTab,
+    heroReelsSubTab,
+    loadCatalogueParts,
+    loadSections,
+    loadWorkshopParts,
+    tab,
+    workshopsSubTab,
+  ]);
 
-  // Load ONLY the sections required by the currently active tab (lazy on-demand loading!)
+  // Load ONLY the sections/sub-features required by the currently active tab (lazy on-demand loading!)
   useEffect(() => {
     if (!isAuthorizedStaff) return;
+    if (tab === 'catalogue') {
+      void loadCatalogueParts(cataloguePartsForSubTab(catalogueSubTab), false);
+      return;
+    }
+    if (tab === 'launch') {
+      void loadCatalogueParts(['themes'], false);
+      return;
+    }
+    if (tab === 'workshops') {
+      const parts: WorkshopSubTab[] =
+        workshopsSubTab === 'events' ? ['events', 'cities'] : [workshopsSubTab];
+      void loadWorkshopParts(parts, false);
+      return;
+    }
     const sections = TAB_REQUIRED_SECTIONS[tab] || ['dashboard'];
     void loadSections(sections, false);
-  }, [isAuthorizedStaff, tab, loadSections]);
+  }, [
+    isAuthorizedStaff,
+    tab,
+    catalogueSubTab,
+    workshopsSubTab,
+    cataloguePartsForSubTab,
+    loadCatalogueParts,
+    loadWorkshopParts,
+    loadSections,
+  ]);
 
-  // When CloudMediaPickerModal opens from any tab, fetch media-assets on demand if not yet loaded
+  // Lazy-load media-assets ONLY when Cloud Media Vault sub-tab or CloudMediaPickerModal opens
   useEffect(() => {
-    if (cloudPickerField !== null && isAuthorizedStaff) {
+    if (!isAuthorizedStaff) return;
+    if (cloudPickerField !== null || (tab === 'hero_reels' && heroReelsSubTab === 'cloud_vault')) {
       void loadSections(['media-assets'], false);
     }
-  }, [cloudPickerField, isAuthorizedStaff, loadSections]);
+  }, [cloudPickerField, tab, heroReelsSubTab, isAuthorizedStaff, loadSections]);
 
   const notify = useCallback((msg: string) => {
     setToast(msg);
@@ -653,14 +905,44 @@ export function AdminWorkspace() {
         );
       } else if (resource === 'journal' && targetId) {
         await deleteDocDirectToFirestore('journal', targetId);
+      } else if (resource === 'contact-messages' && targetId) {
+        await deleteDocDirectToFirestore('contactMessages', targetId);
       }
     }
 
     if (user && !data?.integrations?.firebaseAdmin && method !== 'DELETE') {
       const body = payload as Record<string, unknown>;
-      if (resource === 'settings' && body.data) {
-        if (body.useDefaultSettingsRule !== true) {
-          await saveDocDirectToFirestore('siteSettings', 'home', body.data as Record<string, unknown>);
+      if (resource === 'settings') {
+        if (body.mode === 'toggles' && body.toggles && typeof body.toggles === 'object') {
+          await saveDocDirectToFirestore(
+            'siteSettings',
+            'home',
+            body.toggles as Record<string, unknown>,
+            true
+          );
+        } else if (body.mode === 'section' && body.patch && typeof body.patch === 'object') {
+          await saveDocDirectToFirestore(
+            'siteSettings',
+            'home',
+            body.patch as Record<string, unknown>,
+            true
+          );
+        } else if (body.data) {
+          if (body.useDefaultSettingsRule === true && body.preserveToggles !== true) {
+            await saveDocDirectToFirestore(
+              'siteSettings',
+              'home',
+              { useDefaultSettingsRule: true },
+              true
+            );
+          } else {
+            await saveDocDirectToFirestore(
+              'siteSettings',
+              'home',
+              body.data as Record<string, unknown>,
+              true
+            );
+          }
         }
       } else if (resource === 'catalogue' && body.kind === 'artwork' && body.data) {
         const art = body.data as ArtworkRecord;
@@ -742,7 +1024,32 @@ export function AdminWorkspace() {
       }
     }
 
-    // Refresh ONLY the affected section (never reload all 18 collections!)
+    // Refresh ONLY the affected section or sub-part (never reload all 18 collections!)
+    if (resource === 'catalogue') {
+      const kindToPart: Record<string, CataloguePartKey> = {
+        artwork: 'artworks',
+        theme: 'themes',
+        group: 'groups',
+        custom_category: 'custom_categories',
+        subtype: 'subtypes',
+        sizes: 'sizes',
+      };
+      const part = kindToPart[String((payload as { kind?: string }).kind || '')];
+      if (part) {
+        await loadCatalogueParts([part], true);
+      }
+      return json;
+    }
+    if (resource === 'workshops') {
+      const kindToPart: Record<string, WorkshopSubTab> = {
+        event: 'events',
+        city: 'cities',
+        config: 'config',
+      };
+      const part = kindToPart[String((payload as { kind?: string }).kind || '')] || 'events';
+      await loadWorkshopParts([part], true);
+      return json;
+    }
     const sectionByResource: Record<string, AdminSectionKey[]> = {
       orders: ['orders'],
       'payments-approve': ['orders'],
@@ -750,8 +1057,6 @@ export function AdminWorkspace() {
       enquiries: ['enquiries'],
       'workshop-registrations': ['workshop-registrations'],
       'contact-messages': ['contact-messages'],
-      catalogue: ['catalogue'],
-      workshops: ['workshops'],
       journal: ['journal'],
       roles: ['users'],
       seed: ['catalogue'],
@@ -969,7 +1274,7 @@ export function AdminWorkspace() {
             </p>
           </div>
 
-          <GoogleSignInButton />
+          <GoogleSignInButton requestDriveScope />
 
           {!isConfigured && (
             <div className="border-t border-[#2C2A25] pt-5 space-y-3">
@@ -1130,19 +1435,83 @@ export function AdminWorkspace() {
     await loadSections(['media-assets'], true);
   };
 
-  const handleToggleDefaultRule = (enabled: boolean) => {
+  const handleToggleSettingFlag = async (
+    key:
+      | 'useDefaultSettingsRule'
+      | 'useHardcodedAbout'
+      | 'useHardcodedReels'
+      | 'useHardcodedJournalCopy',
+    enabled: boolean,
+    label: string
+  ) => {
+    if (!data || savingSettings) return;
+    setSavingSettings(true);
+    setError(null);
+    // NEVER overwrite data.siteSettings with SEED_SITE_SETTINGS — preserve previously entered Firestore form data!
     setData((prev) =>
       prev
         ? {
             ...prev,
-            useDefaultSettingsRule: enabled,
-            siteSettings: enabled
-              ? { ...structuredClone(SEED_SITE_SETTINGS), useDefaultSettingsRule: true }
-              : { ...prev.siteSettings, useDefaultSettingsRule: false },
+            [key]: enabled,
+            siteSettings: {
+              ...prev.siteSettings,
+              [key]: enabled,
+            },
           }
         : prev
     );
-    setSettingsDirty(true);
+    try {
+      await postAdmin('settings', {
+        mode: 'toggles',
+        toggles: { [key]: enabled },
+      });
+      setSettingsDirty(false);
+      notify(
+        enabled
+          ? `${label}: Hardcoded mode ON (0 extra DB reads). Your saved Firestore data is preserved.`
+          : `${label}: Firebase/Firestore mode ON. Website now uses your saved Firestore data.`
+      );
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Unable to update source toggle.');
+    } finally {
+      setSavingSettings(false);
+    }
+  };
+
+  const handleToggleDefaultRule = (enabled: boolean) => {
+    void handleToggleSettingFlag('useDefaultSettingsRule', enabled, 'Default Settings');
+  };
+
+  const handleSaveSectionPatch = async (
+    patch: Partial<SiteSettingsHome>,
+    msg: string
+  ) => {
+    if (!data || savingSettings) return;
+    setSavingSettings(true);
+    setError(null);
+    setData((prev) =>
+      prev
+        ? {
+            ...prev,
+            siteSettings: {
+              ...prev.siteSettings,
+              ...patch,
+            },
+          }
+        : prev
+    );
+    try {
+      await postAdmin('settings', {
+        mode: 'section',
+        patch,
+      });
+      setSettingsDirty(false);
+      notify(msg);
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Unable to save settings.');
+    } finally {
+      setSavingSettings(false);
+    }
   };
 
   const handleSaveSettings = async (
@@ -1157,26 +1526,33 @@ export function AdminWorkspace() {
         : Boolean(data.useDefaultSettingsRule);
     setSavingSettings(true);
     setError(null);
+    // Preserve Firestore form values in state even when useDefaultRule is true
+    const preservedNext: SiteSettingsHome = {
+      ...nextSettings,
+      useDefaultSettingsRule: useDefaultRule,
+      useHardcodedAbout: data.useHardcodedAbout !== false,
+      useHardcodedReels: data.useHardcodedReels !== false,
+      useHardcodedJournalCopy: data.useHardcodedJournalCopy !== false,
+    };
     setData((prev) =>
       prev
         ? {
             ...prev,
             useDefaultSettingsRule: useDefaultRule,
-            siteSettings: useDefaultRule
-              ? { ...structuredClone(SEED_SITE_SETTINGS), useDefaultSettingsRule: true }
-              : { ...nextSettings, useDefaultSettingsRule: false },
+            siteSettings: preservedNext,
           }
         : prev
     );
     try {
       await postAdmin('settings', {
-        data: { ...nextSettings, useDefaultSettingsRule: useDefaultRule },
+        data: preservedNext,
         useDefaultSettingsRule: useDefaultRule,
+        preserveToggles: true,
       });
       setSettingsDirty(false);
       notify(
         useDefaultRule
-          ? 'Default Rule active: Hardcoded studio settings & notifications used with 0 Firebase reads.'
+          ? 'Saved to Firestore (Default Rule still ON — turn OFF to apply on live website).'
           : msg
       );
     } catch (err: unknown) {
@@ -1593,7 +1969,11 @@ export function AdminWorkspace() {
 
           {!data ||
           (fetching &&
-            TAB_REQUIRED_SECTIONS[tab].some((s) => !loadedSectionsRef.current.has(s))) ? (
+            TAB_REQUIRED_SECTIONS[tab].some((s) => !loadedSectionsRef.current.has(s))) ||
+          (loadingSubTab &&
+            ((tab === 'catalogue' && !loadedCataloguePartsRef.current.has(catalogueSubTab === 'artworks' ? 'artworks' : catalogueSubTab)) ||
+              (tab === 'workshops' && !loadedWorkshopPartsRef.current.has(workshopsSubTab)) ||
+              (tab === 'launch' && !loadedCataloguePartsRef.current.has('themes')))) ? (
             <div className="space-y-6">
               <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-5">
                 {Array.from({ length: 4 }).map((_, i) => (
@@ -2501,6 +2881,24 @@ export function AdminWorkspace() {
                                   <option value="replied">Replied</option>
                                   <option value="archived">Archived</option>
                                 </select>
+                                <button
+                                  type="button"
+                                  onClick={async () => {
+                                    try {
+                                      await postAdmin('contact-messages', { id: msg.id }, 'DELETE');
+                                      notify(`Deleted message from "${msg.customerName}".`);
+                                    } catch (err: unknown) {
+                                      setError(
+                                        err instanceof Error ? err.message : 'Unable to delete contact message'
+                                      );
+                                    }
+                                  }}
+                                  aria-label={`Delete message from ${msg.customerName}`}
+                                  title="Delete message"
+                                  className="border border-red-200 p-1.5 text-[var(--rca-danger)] hover:bg-red-50"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </button>
                               </div>
                             </div>
                           );
@@ -3015,6 +3413,17 @@ export function AdminWorkspace() {
                   customCategories={data.catalogue.customCategories || []}
                   sizes={data.catalogue.sizes}
                   mediaAssets={data.mediaAssets || []}
+                  loadingSubTab={loadingSubTab}
+                  onSubTabChange={(sub) => {
+                    setCatalogueSubTab(sub);
+                    void loadCatalogueParts(cataloguePartsForSubTab(sub), false);
+                  }}
+                  onEnsureParts={(parts) => {
+                    void loadCatalogueParts(parts, false);
+                  }}
+                  onEnsureMediaLoaded={() => {
+                    void loadSections(['media-assets'], false);
+                  }}
                   getAuthHeaders={getAuthHeaders}
                   uploadMedia={uploadViaGoogleDriveApi}
                   onDeleteMedia={deleteMediaViaGoogleDriveApi}
@@ -3059,11 +3468,47 @@ export function AdminWorkspace() {
                 />
               )}
 
-              {/* JOURNALS (Create/Edit/Delete + Multi-Photo/Video + Dedicated Journal AI) */}
+              {/* JOURNALS (Create/Edit/Delete + Multi-Photo/Video + Hardcoded/Firebase Copy Toggle) */}
               {tab === 'journal' && (
                 <AdminJournalSection
                   posts={data.journal}
                   mediaAssets={data.mediaAssets || []}
+                  siteSettings={data.siteSettings}
+                  useHardcodedJournalCopy={data.useHardcodedJournalCopy !== false}
+                  onToggleHardcodedJournalCopy={(enabled) =>
+                    handleToggleSettingFlag(
+                      'useHardcodedJournalCopy',
+                      enabled,
+                      'Journal Surrounding Copy'
+                    )
+                  }
+                  onUpdateSiteSettings={(next) => {
+                    setData((prev) => (prev ? { ...prev, siteSettings: next } : prev));
+                    setSettingsDirty(true);
+                  }}
+                  onSaveJournalCopy={(next) =>
+                    handleSaveSectionPatch(
+                      {
+                        journalEyebrow: next.journalEyebrow,
+                        journalTitle: next.journalTitle,
+                        journalPageEyebrow: next.journalPageEyebrow,
+                        journalPageTitle: next.journalPageTitle,
+                        journalPageSubtitle: next.journalPageSubtitle,
+                        journalPreviewIds: next.journalPreviewIds,
+                      },
+                      'Journal surrounding copy saved to Firestore.'
+                    )
+                  }
+                  onSubTabChange={(sub: JournalSubTab) => {
+                    if (sub === 'copy') {
+                      void loadSections(['settings'], false);
+                    }
+                  }}
+                  onEnsureMediaLoaded={() => {
+                    void loadSections(['media-assets'], false);
+                  }}
+                  loadingCopySettings={fetching && !loadedSectionsRef.current.has('settings')}
+                  savingCopySettings={savingSettings}
                   getAuthHeaders={getAuthHeaders}
                   uploadMedia={uploadViaGoogleDriveApi}
                   onDeleteMedia={deleteMediaViaGoogleDriveApi}
@@ -3086,6 +3531,15 @@ export function AdminWorkspace() {
                   events={data.workshops.events}
                   registrations={data.workshopRegistrations || []}
                   mediaAssets={data.mediaAssets || []}
+                  loadingSubTab={loadingSubTab}
+                  onSubTabChange={(sub) => {
+                    setWorkshopsSubTab(sub);
+                    const parts: WorkshopSubTab[] = sub === 'events' ? ['events', 'cities'] : [sub];
+                    void loadWorkshopParts(parts, false);
+                  }}
+                  onEnsureMediaLoaded={() => {
+                    void loadSections(['media-assets'], false);
+                  }}
                   uploadMedia={uploadViaGoogleDriveApi}
                   onDeleteMedia={deleteMediaViaGoogleDriveApi}
                   onUpdateConfig={(nextConfig) =>
@@ -3389,32 +3843,63 @@ export function AdminWorkspace() {
 
               {/* BRANDING, DRIVE, HERO & REELS */}
               {tab === 'hero_reels' && (
-                <div className="space-y-8">
-                  <AdminGoogleDriveBar
-                    serverDriveReady={Boolean(data.integrations?.googleDrive)}
-                    mediaAssets={data.mediaAssets || []}
-                    onUploadMedia={uploadViaGoogleDriveApi}
-                    onDeleteMedia={deleteMediaViaGoogleDriveApi}
-                    onNotify={notify}
-                    onError={(m) => setError(m)}
-                    onRefresh={() => loadSections(['media-assets'], true)}
-                  />
+                <div className="space-y-6">
+                  {/* Lazy Sub-Navigation inside Branding, Cloud, About & Reels */}
+                  <div className="flex flex-wrap gap-2 border-b border-[var(--rca-border)] pb-3">
+                    {(
+                      [
+                        ['about', 'About & Artist Profile'],
+                        ['reels', `Reels (${data.siteSettings.reels.length})`],
+                        ['branding', 'Branding & Contact Copy'],
+                        ['hero', 'Hero Video & Copy'],
+                        ['visualizer', 'Spatial Visualizer'],
+                        ['cloud_vault', 'Cloud Media Vault'],
+                      ] as const
+                    ).map(([id, label]) => (
+                      <button
+                        key={id}
+                        type="button"
+                        onClick={() => setHeroReelsSubTab(id)}
+                        className={`border px-3.5 py-2 font-ui text-[11px] uppercase tracking-[0.12em] transition-colors ${
+                          heroReelsSubTab === id
+                            ? 'border-[var(--rca-cta-border)] bg-[var(--rca-cta-bg)] text-[var(--rca-cta-text)] font-medium'
+                            : 'border-[var(--rca-border)] bg-[var(--rca-card)] text-[var(--rca-ink-secondary)] hover:border-[var(--rca-gold)]'
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
 
-                  {/* Default Rule Toggle Banner for Branding / Logo / Description / Hero / Reels */}
+                  {heroReelsSubTab === 'cloud_vault' && (
+                    <AdminGoogleDriveBar
+                      serverDriveReady={Boolean(data.integrations?.googleDrive)}
+                      mediaAssets={data.mediaAssets || []}
+                      onUploadMedia={uploadViaGoogleDriveApi}
+                      onDeleteMedia={deleteMediaViaGoogleDriveApi}
+                      onNotify={notify}
+                      onError={(m) => setError(m)}
+                      onRefresh={() => loadSections(['media-assets'], true)}
+                    />
+                  )}
+
+                  {heroReelsSubTab === 'branding' && (
+                    <>
+                  {/* Default Rule Toggle Banner for Branding / Logo / Description / Hero / Forms */}
                   <div className="rounded-2xl border border-[var(--rca-gold)]/50 bg-[var(--rca-gold-tint)]/35 p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                     <div className="space-y-1">
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="font-ui text-[10px] uppercase tracking-[0.16em] rounded-full border border-[var(--rca-gold)] bg-[var(--rca-card)] px-2.5 py-0.5 text-[var(--rca-gold-text)] font-semibold">
-                          {data.useDefaultSettingsRule !== false ? 'Default Rule ON · 0 DB Reads' : 'Custom DB Mode · Cached'}
+                          {data.useDefaultSettingsRule !== false ? 'Hardcoded ON · 0 DB Reads' : 'Firebase Mode Active'}
                         </span>
                         <p className="font-display text-xl text-[var(--rca-ink)]">
-                          Default Hardcoded Branding, Logo, Bio &amp; Website Copy
+                          Branding, Hero, Visualizer &amp; Contact Source
                         </p>
                       </div>
                       <p className="text-xs text-[var(--rca-ink-secondary)] max-w-2xl">
                         {data.useDefaultSettingsRule !== false
-                          ? 'Default Rule is ON: Logo, Brand Description, Hero, Bio, and Reels use built-in hardcoded values without querying Firestore. Turn OFF and click Save Site Settings below only if you want custom database overrides.'
-                          : 'Custom Mode active: Click Save Site Settings to store edits in Firestore (cached), or turn Default Rule ON and Save to stop DB reads for site settings.'}
+                          ? 'Hardcoded Mode ON: Logo, Brand Copy, Hero, and Contact use built-in defaults. Your saved Firestore fields below remain preserved; turn OFF anytime to use them.'
+                          : 'Firebase Mode ON: Website renders your saved Firestore Branding, Hero & Contact copy. About, Reels, and Journal copy each have their own separate toggles.'}
                       </p>
                     </div>
                     <div className="flex items-center gap-3 shrink-0">
@@ -3436,7 +3921,7 @@ export function AdminWorkspace() {
                         />
                       </button>
                       <span className="font-ui text-[11px] uppercase tracking-[0.12em] font-medium">
-                        {data.useDefaultSettingsRule !== false ? 'ON' : 'OFF'}
+                        {data.useDefaultSettingsRule !== false ? 'Hardcoded' : 'Firebase'}
                       </span>
                     </div>
                   </div>
@@ -3455,9 +3940,16 @@ export function AdminWorkspace() {
                         type="button"
                         disabled={savingSettings}
                         onClick={() =>
-                          handleSaveSettings(
-                            data.siteSettings,
-                            'Site settings saved.'
+                          handleSaveSectionPatch(
+                            {
+                              brandName: data.siteSettings.brandName,
+                              brandTagline: data.siteSettings.brandTagline,
+                              brandLogoUrl: data.siteSettings.brandLogoUrl,
+                              announcementBarText: data.siteSettings.announcementBarText,
+                              ethosQuote: data.siteSettings.ethosQuote,
+                              contact: data.siteSettings.contact,
+                            },
+                            'Branding & Contact settings saved to Firestore.'
                           )
                         }
                         className="rca-btn-primary px-6 py-2.5 text-xs disabled:opacity-60"
@@ -3626,13 +4118,65 @@ export function AdminWorkspace() {
                       </div>
                     </div>
                   </section>
+                    </>
+                  )}
 
-                  {/* Runtime Admin / Artist Profile & About Page */}
+                  {/* Runtime Admin / Artist Profile & About Page (Separate Hardcoded/Firebase Toggle) */}
+                  {heroReelsSubTab === 'about' && (
+                    <div className="space-y-6">
+                      <div className="rounded-2xl border border-[var(--rca-gold)]/50 bg-[var(--rca-gold-tint)]/35 p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                        <div className="space-y-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-ui text-[10px] uppercase tracking-[0.16em] rounded-full border border-[var(--rca-gold)] bg-[var(--rca-card)] px-2.5 py-0.5 text-[var(--rca-gold-text)] font-semibold">
+                              {data.useHardcodedAbout !== false
+                                ? 'Hardcoded About ON · 0 DB Reads'
+                                : 'Firebase About Active'}
+                            </span>
+                            <p className="font-display text-xl text-[var(--rca-ink)]">
+                              About Page &amp; Homepage Artist Spotlight Source
+                            </p>
+                          </div>
+                          <p className="text-xs text-[var(--rca-ink-secondary)] max-w-2xl">
+                            {data.useHardcodedAbout !== false
+                              ? 'Hardcoded Mode is ON: /about page and Homepage Artist Spotlight use built-in defaults. Your saved Firestore About form data below is preserved and will not change.'
+                              : 'Firebase Mode is ON: /about page and Homepage Artist Spotlight load from your saved Firestore About data below.'}
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-3 shrink-0">
+                          <button
+                            type="button"
+                            role="switch"
+                            aria-checked={data.useHardcodedAbout !== false}
+                            onClick={() =>
+                              handleToggleSettingFlag(
+                                'useHardcodedAbout',
+                                data.useHardcodedAbout === false,
+                                'About Section'
+                              )
+                            }
+                            className={`relative inline-flex h-7 w-13 items-center rounded-full border transition-colors ${
+                              data.useHardcodedAbout !== false
+                                ? 'border-emerald-600 bg-emerald-600'
+                                : 'border-[var(--rca-border-strong)] bg-[var(--rca-surface-muted)]'
+                            }`}
+                          >
+                            <span
+                              className={`inline-block h-5 w-5 transform rounded-full bg-white shadow transition-transform ${
+                                data.useHardcodedAbout !== false ? 'translate-x-7' : 'translate-x-1'
+                              }`}
+                            />
+                          </button>
+                          <span className="font-ui text-[11px] uppercase tracking-[0.12em] font-medium">
+                            {data.useHardcodedAbout !== false ? 'Hardcoded' : 'Firebase'}
+                          </span>
+                        </div>
+                      </div>
+
                   <section className="border border-[var(--rca-border)] bg-[var(--rca-card)] p-6 sm:p-8 space-y-6">
                     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-[var(--rca-border)] pb-4">
                       <div>
                         <p className="font-ui text-xs uppercase tracking-[0.18em] text-[var(--rca-gold-text)]">
-                          Runtime Profile &amp; /about Page
+                          Runtime Profile &amp; /about Page (Firestore Form)
                         </p>
                         <h2 className="font-display text-2xl sm:text-3xl text-[var(--rca-ink)]">
                           Admin Name, Photo &amp; Artist Bio
@@ -3642,11 +4186,14 @@ export function AdminWorkspace() {
                         type="button"
                         disabled={savingSettings}
                         onClick={() =>
-                          handleSaveSettings(data.siteSettings, 'Admin & Artist profile saved.')
+                          handleSaveSectionPatch(
+                            { about: data.siteSettings.about },
+                            'About & Artist profile saved to Firestore.'
+                          )
                         }
                         className="rca-btn-primary px-6 py-2.5 text-xs shrink-0"
                       >
-                        {savingSettings ? 'Saving...' : 'Save Admin Profile'}
+                        {savingSettings ? 'Saving...' : 'Save About to Firestore'}
                       </button>
                     </div>
 
@@ -3841,7 +4388,10 @@ export function AdminWorkspace() {
                       </div>
                     </div>
                   </section>
+                    </div>
+                  )}
 
+                  {heroReelsSubTab === 'hero' && (
                   <section className="border border-[var(--rca-border)] bg-[var(--rca-card)] p-6 sm:p-8 space-y-6">
                     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-[var(--rca-border)] pb-4">
                       <h2 className="font-display text-2xl sm:text-3xl text-[var(--rca-ink)]">
@@ -3851,7 +4401,14 @@ export function AdminWorkspace() {
                         type="button"
                         disabled={savingSettings}
                         onClick={() =>
-                          handleSaveSettings(data.siteSettings, 'Hero settings saved.')
+                          handleSaveSectionPatch(
+                            {
+                              heroVideoUrl: data.siteSettings.heroVideoUrl,
+                              heroHeadline: data.siteSettings.heroHeadline,
+                              heroSubheadline: data.siteSettings.heroSubheadline,
+                            },
+                            'Hero settings saved to Firestore.'
+                          )
                         }
                         className="rca-btn-primary px-6 py-2.5 text-xs disabled:opacity-60"
                       >
@@ -3974,12 +4531,63 @@ export function AdminWorkspace() {
                       </div>
                     </div>
                   </section>
+                  )}
+
+                  {heroReelsSubTab === 'reels' && (
+                    <div className="space-y-6">
+                      <div className="rounded-2xl border border-[var(--rca-gold)]/50 bg-[var(--rca-gold-tint)]/35 p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                        <div className="space-y-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-ui text-[10px] uppercase tracking-[0.16em] rounded-full border border-[var(--rca-gold)] bg-[var(--rca-card)] px-2.5 py-0.5 text-[var(--rca-gold-text)] font-semibold">
+                              {data.useHardcodedReels !== false
+                                ? 'Hardcoded Reels ON · 0 DB Reads'
+                                : 'Firebase Reels Active'}
+                            </span>
+                            <p className="font-display text-xl text-[var(--rca-ink)]">
+                              Instagram Reels Section Source
+                            </p>
+                          </div>
+                          <p className="text-xs text-[var(--rca-ink-secondary)] max-w-2xl">
+                            {data.useHardcodedReels !== false
+                              ? 'Hardcoded Mode is ON: Homepage Reels strip uses built-in reels. Your saved Firestore reels below are preserved and will not change when toggling.'
+                              : 'Firebase Mode is ON: Homepage Reels strip uses your saved Firestore reels and headings below.'}
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-3 shrink-0">
+                          <button
+                            type="button"
+                            role="switch"
+                            aria-checked={data.useHardcodedReels !== false}
+                            onClick={() =>
+                              handleToggleSettingFlag(
+                                'useHardcodedReels',
+                                data.useHardcodedReels === false,
+                                'Reels Section'
+                              )
+                            }
+                            className={`relative inline-flex h-7 w-13 items-center rounded-full border transition-colors ${
+                              data.useHardcodedReels !== false
+                                ? 'border-emerald-600 bg-emerald-600'
+                                : 'border-[var(--rca-border-strong)] bg-[var(--rca-surface-muted)]'
+                            }`}
+                          >
+                            <span
+                              className={`inline-block h-5 w-5 transform rounded-full bg-white shadow transition-transform ${
+                                data.useHardcodedReels !== false ? 'translate-x-7' : 'translate-x-1'
+                              }`}
+                            />
+                          </button>
+                          <span className="font-ui text-[11px] uppercase tracking-[0.12em] font-medium">
+                            {data.useHardcodedReels !== false ? 'Hardcoded' : 'Firebase'}
+                          </span>
+                        </div>
+                      </div>
 
                   <section className="border border-[var(--rca-border)] bg-[var(--rca-card)] p-6 sm:p-8 space-y-6">
                     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-[var(--rca-border)] pb-4">
                       <div>
                         <h2 className="font-display text-2xl sm:text-3xl text-[var(--rca-ink)]">
-                          Instagram Reels Manager (Opens in iframe)
+                          Instagram Reels Manager (Firestore Form)
                         </h2>
                         <p className="text-xs text-[var(--rca-ink-secondary)] mt-1">
                           Paste public Instagram Reel URLs or direct MP4 links, arrange order, and save.
@@ -3988,11 +4596,55 @@ export function AdminWorkspace() {
                       <button
                         type="button"
                         disabled={savingSettings}
-                        onClick={() => handleSaveSettings(data.siteSettings, 'Reels saved.')}
+                        onClick={() =>
+                          handleSaveSectionPatch(
+                            {
+                              reels: data.siteSettings.reels,
+                              reelsEyebrow: data.siteSettings.reelsEyebrow,
+                              reelsTitle: data.siteSettings.reelsTitle,
+                            },
+                            'Reels saved to Firestore.'
+                          )
+                        }
                         className="rca-btn-primary px-6 py-2.5 text-xs shrink-0"
                       >
-                        {savingSettings ? 'Saving...' : 'Save Reels'}
+                        {savingSettings ? 'Saving...' : 'Save Reels to Firestore'}
                       </button>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
+                      <div>
+                        <label className="block font-ui uppercase tracking-[0.12em] mb-1">
+                          Reels Section Eyebrow
+                        </label>
+                        <input
+                          value={data.siteSettings.reelsEyebrow || ''}
+                          onChange={(e) =>
+                            setData({
+                              ...data,
+                              siteSettings: { ...data.siteSettings, reelsEyebrow: e.target.value },
+                            })
+                          }
+                          placeholder="Atelier in Motion · Reels"
+                          className="w-full border border-[var(--rca-border-strong)] px-3 py-2"
+                        />
+                      </div>
+                      <div>
+                        <label className="block font-ui uppercase tracking-[0.12em] mb-1">
+                          Reels Section Heading
+                        </label>
+                        <input
+                          value={data.siteSettings.reelsTitle || ''}
+                          onChange={(e) =>
+                            setData({
+                              ...data,
+                              siteSettings: { ...data.siteSettings, reelsTitle: e.target.value },
+                            })
+                          }
+                          placeholder="Inside the Resin Studio"
+                          className="w-full border border-[var(--rca-border-strong)] px-3 py-2"
+                        />
+                      </div>
                     </div>
 
                     <div className="border border-[var(--rca-border)] bg-[var(--rca-canvas-warm)] p-5 grid grid-cols-1 md:grid-cols-12 gap-4 items-end text-xs">
@@ -4220,8 +4872,11 @@ export function AdminWorkspace() {
                         })}
                     </div>
                   </section>
+                    </div>
+                  )}
 
                   {/* Runtime Spatial Light & Preview Medium Visualizer Manager */}
+                  {heroReelsSubTab === 'visualizer' && (
                   <section className="border border-[var(--rca-border)] bg-[var(--rca-card)] p-6 sm:p-8 space-y-6">
                     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-[var(--rca-border)] pb-4">
                       <div>
@@ -4239,7 +4894,15 @@ export function AdminWorkspace() {
                         type="button"
                         disabled={savingSettings}
                         onClick={() =>
-                          handleSaveSettings(data.siteSettings, 'Spatial Visualizer settings saved.')
+                          handleSaveSectionPatch(
+                            {
+                              visualizerEyebrow: data.siteSettings.visualizerEyebrow,
+                              visualizerTitle: data.siteSettings.visualizerTitle,
+                              visualizerMoods: data.siteSettings.visualizerMoods,
+                              visualizerItems: data.siteSettings.visualizerItems,
+                            },
+                            'Spatial Visualizer settings saved to Firestore.'
+                          )
                         }
                         className="rca-btn-primary px-6 py-2.5 text-xs shrink-0"
                       >
@@ -4491,6 +5154,7 @@ export function AdminWorkspace() {
                       </div>
                     </div>
                   </section>
+                  )}
                 </div>
               )}
 
@@ -4519,7 +5183,7 @@ export function AdminWorkspace() {
                   getAuthHeaders={getAuthHeaders}
                   notify={notify}
                   setError={(m) => setError(m)}
-                  refreshSettings={() => loadSections(['settings'], true)}
+                  refreshSettings={() => loadSections(['settings-admins'], true)}
                 />
               )}
 

@@ -11,7 +11,13 @@ import {
 } from 'lucide-react';
 import { useAuth } from './AuthProvider';
 
-export function GoogleSignInButton({ compact = false }: { compact?: boolean }) {
+export function GoogleSignInButton({
+  compact = false,
+  requestDriveScope = false,
+}: {
+  compact?: boolean;
+  requestDriveScope?: boolean;
+}) {
   const { user, profile, isAdmin, isConfigured, previewStaffEmail, signInGoogle, logout } =
     useAuth();
   const [busy, setBusy] = useState(false);
@@ -33,7 +39,7 @@ export function GoogleSignInButton({ compact = false }: { compact?: boolean }) {
     setError(null);
     setBusy(true);
     try {
-      await signInGoogle();
+      await signInGoogle({ includeDrive: requestDriveScope });
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Unable to sign in with Google');
     } finally {

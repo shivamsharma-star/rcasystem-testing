@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
@@ -29,12 +29,17 @@ import type {
   WorkshopType,
 } from '@/types/rca';
 
+export type WorkshopSubTab = 'events' | 'cities' | 'config';
+
 interface AdminWorkshopsSectionProps {
   config: WorkshopConfig;
   cities: CityRecord[];
   events: WorkshopEventRecord[];
   registrations: WorkshopRegistrationRecord[];
   mediaAssets?: MediaAssetRecord[];
+  loadingSubTab?: boolean;
+  onSubTabChange?: (subTab: WorkshopSubTab) => void;
+  onEnsureMediaLoaded?: () => void;
   uploadMedia?: (
     file: File,
     folder: 'hero-media' | 'catalogue' | 'journal' | 'reels'
@@ -78,6 +83,9 @@ export function AdminWorkshopsSection({
   events,
   registrations,
   mediaAssets = [],
+  loadingSubTab = false,
+  onSubTabChange,
+  onEnsureMediaLoaded,
   uploadMedia,
   onDeleteMedia,
   onUpdateConfig,
@@ -90,6 +98,7 @@ export function AdminWorkshopsSection({
   notify,
   setError,
 }: AdminWorkshopsSectionProps) {
+  const [subTab, setSubTab] = useState<WorkshopSubTab>('events');
   const [savingConfig, setSavingConfig] = useState(false);
   const [savingEvent, setSavingEvent] = useState(false);
 
@@ -113,6 +122,12 @@ export function AdminWorkshopsSection({
   const [editingEventId, setEditingEventId] = useState<string | null>(null);
   const [cloudPickerOpen, setCloudPickerOpen] = useState(false);
   const [uploadingCover, setUploadingCover] = useState(false);
+
+  useEffect(() => {
+    if (cloudPickerOpen) {
+      onEnsureMediaLoaded?.();
+    }
+  }, [cloudPickerOpen, onEnsureMediaLoaded]);
   const [evForm, setEvForm] = useState<Partial<WorkshopEventRecord>>({
     title: '',
     type: 'offline',
@@ -209,31 +224,67 @@ export function AdminWorkshopsSection({
 
   return (
     <div className="space-y-6">
-      {/* Top Save Header */}
-      <div className="rounded-2xl border border-[var(--rca-border)] bg-[var(--rca-card)] p-6 flex flex-wrap items-center justify-between gap-4 shadow-xs">
-        <div>
-          <p className="font-ui text-[10px] uppercase tracking-[0.2em] text-[var(--rca-gold-text)]">
-            Complete Workshops CMS
-          </p>
-          <h2 className="font-display text-2xl sm:text-3xl text-[var(--rca-ink)]">
-            Workshops Page Content, Tiers, FAQs &amp; Batches
-          </h2>
-          <p className="text-xs text-[var(--rca-ink-muted)] mt-0.5">
-            Every section on the public Workshops page—header copy, format cards, offers, private themes, tiers, cities, events, and FAQs—is editable here.
-          </p>
-        </div>
-        <button
-          type="button"
-          onClick={() => commitConfig(config, 'All workshop page settings saved.')}
-          disabled={savingConfig}
-          className="rca-btn-primary rounded-xl px-5 py-2.5 text-xs inline-flex items-center gap-2"
-        >
-          <CheckCircle2 className="h-4 w-4" />
-          <span>{savingConfig ? 'Saving...' : 'Save Page Config & FAQs'}</span>
-        </button>
+      {/* Sub-navigation for Lazy Sub-Feature Loading */}
+      <div className="flex flex-wrap gap-2 border-b border-[var(--rca-border)] pb-3">
+        {(
+          [
+            ['events', `Events & Batches (${events.length})`],
+            ['cities', `Tour Cities (${cities.length})`],
+            ['config', 'Page Copy, Tiers, Offers & FAQs'],
+          ] as const
+        ).map(([id, label]) => (
+          <button
+            key={id}
+            type="button"
+            onClick={() => {
+              setSubTab(id);
+              onSubTabChange?.(id);
+            }}
+            className={`border px-3.5 py-2 font-ui text-[11px] uppercase tracking-[0.12em] transition-colors ${
+              subTab === id
+                ? 'border-[var(--rca-cta-border)] bg-[var(--rca-cta-bg)] text-[var(--rca-cta-text)] font-medium'
+                : 'border-[var(--rca-border)] bg-[var(--rca-card)] text-[var(--rca-ink-secondary)] hover:border-[var(--rca-gold)]'
+            }`}
+          >
+            {label}
+          </button>
+        ))}
       </div>
 
-      {/* 1. Page Header & Top 3 Showcase Cards */}
+      {loadingSubTab && (
+        <div className="flex items-center gap-2 border border-[var(--rca-border)] bg-[var(--rca-canvas-warm)] px-4 py-2.5 text-xs text-[var(--rca-ink-secondary)]">
+          <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--rca-gold-text)]" />
+          <span>Loading workshop {subTab}...</span>
+        </div>
+      )}
+
+      {subTab === 'config' && (
+        <>
+          {/* Top Save Header */}
+          <div className="rounded-2xl border border-[var(--rca-border)] bg-[var(--rca-card)] p-6 flex flex-wrap items-center justify-between gap-4 shadow-xs">
+            <div>
+              <p className="font-ui text-[10px] uppercase tracking-[0.2em] text-[var(--rca-gold-text)]">
+                Complete Workshops CMS
+              </p>
+              <h2 className="font-display text-2xl sm:text-3xl text-[var(--rca-ink)]">
+                Workshops Page Content, Tiers, Offers &amp; FAQs
+              </h2>
+              <p className="text-xs text-[var(--rca-ink-muted)] mt-0.5">
+                Every section on the public Workshops page—header copy, format cards, offers, private themes, tiers, and FAQs—is editable here.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => commitConfig(config, 'All workshop page settings saved.')}
+              disabled={savingConfig}
+              className="rca-btn-primary rounded-xl px-5 py-2.5 text-xs inline-flex items-center gap-2"
+            >
+              <CheckCircle2 className="h-4 w-4" />
+              <span>{savingConfig ? 'Saving...' : 'Save Page Config & FAQs'}</span>
+            </button>
+          </div>
+
+          {/* 1. Page Header & Top 3 Showcase Cards */}
       <section className="rounded-2xl border border-[var(--rca-border)] bg-[var(--rca-card)] p-6 space-y-5">
         <div className="flex items-center gap-2 border-b border-[var(--rca-border)] pb-3">
           <Sparkles className="h-4 w-4 text-[var(--rca-gold-text)]" />
@@ -696,8 +747,11 @@ export function AdminWorkshopsSection({
           </button>
         </div>
       </section>
+        </>
+      )}
 
       {/* 5. Workshop Cities Manager */}
+      {subTab === 'cities' && (
       <section className="rounded-2xl border border-[var(--rca-border)] bg-[var(--rca-card)] p-6 space-y-4">
         <div className="flex items-center gap-2">
           <MapPin className="h-4 w-4 text-[var(--rca-gold-text)]" />
@@ -782,8 +836,10 @@ export function AdminWorkshopsSection({
           </button>
         </div>
       </section>
+      )}
 
       {/* 6. Workshop Events List & Inline Full Editor */}
+      {subTab === 'events' && (
       <section className="rounded-2xl border border-[var(--rca-border)] bg-[var(--rca-card)] p-6 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h3 className="font-display text-2xl text-[var(--rca-ink)]">
@@ -1050,6 +1106,7 @@ export function AdminWorkshopsSection({
           })}
         </div>
       </section>
+      )}
 
       <CloudMediaPickerModal
         open={cloudPickerOpen}

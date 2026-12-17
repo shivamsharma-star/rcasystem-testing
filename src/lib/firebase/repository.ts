@@ -1,5 +1,6 @@
 import fs from 'fs';
 import path from 'path';
+import { revalidateTag, unstable_cache } from 'next/cache';
 import type {
   AdminDashboardCounts,
   ArtworkRecord,
@@ -162,18 +163,46 @@ function stripUndefinedDeep<T>(value: T): T {
 // SERVER-SIDE TTL CACHE & DEFAULT SETTINGS RULE (ZERO-DB-READ SETTINGS MODE)
 // ============================================================================
 
-const PUBLIC_CACHE_TTL_MS = 60_000;
-const SETTINGS_CACHE_TTL_MS = 5 * 60_000;
+const PUBLIC_CACHE_TTL_MS = 5 * 60_000;
+const SETTINGS_CACHE_TTL_MS = 10 * 60_000;
 const USER_CACHE_TTL_MS = 5 * 60_000;
+const ADMIN_SUMMARY_CACHE_TTL_MS = 45_000;
+const NEXT_CACHE_REVALIDATE_SECONDS = 1800;
+
+export type CataloguePart =
+  | 'artworks'
+  | 'groups'
+  | 'themes'
+  | 'subtypes'
+  | 'custom_categories'
+  | 'sizes';
+
+export type WorkshopPart = 'events' | 'cities' | 'config';
+
+export interface SettingsToggleFlags {
+  useDefaultSettingsRule: boolean;
+  useHardcodedAbout: boolean;
+  useHardcodedReels: boolean;
+  useHardcodedJournalCopy: boolean;
+}
 
 interface RcaRepoCache {
+  catalogueNavPublic?: {
+    data: { groups: GroupRecord[]; themes: ThemeRecord[] };
+    expiresAt: number;
+  };
   cataloguePublic?: { data: Awaited<ReturnType<typeof _fetchCatalogueData>>; expiresAt: number };
   catalogueAll?: { data: Awaited<ReturnType<typeof _fetchCatalogueData>>; expiresAt: number };
   workshopsPublic?: { data: Awaited<ReturnType<typeof _fetchWorkshopsData>>; expiresAt: number };
   workshopsAll?: { data: Awaited<ReturnType<typeof _fetchWorkshopsData>>; expiresAt: number };
   journalPublic?: { data: JournalPostRecord[]; expiresAt: number };
   journalAll?: { data: JournalPostRecord[]; expiresAt: number };
+  rawSiteSettings?: { data: Partial<SiteSettingsHome> | null; expiresAt: number };
   siteSettings?: { data: SiteSettingsHome; expiresAt: number };
+  adminDashboardSummary?: {
+    data: { counts: AdminDashboardCounts; orders: OrderRecord[] };
+    expiresAt: number;
+  };
   adminUsers?: { data: UserProfileRecord[]; expiresAt: number };
   userProfiles: Map<string, { data: UserProfileRecord; expiresAt: number }>;
   useDefaultSettingsRule?: boolean;
@@ -194,31 +223,75 @@ function isCacheEnabled(): boolean {
   return process.env.NODE_ENV !== 'test';
 }
 
+async function runCachedQuery<T>(
+  keyParts: string[],
+  tags: string[],
+  revalidateSeconds: number,
+  fetcher: () => Promise<T>
+): Promise<T> {
+  if (!isCacheEnabled()) {
+    return fetcher();
+  }
+  try {
+    const cachedFn = unstable_cache(fetcher, keyParts, {
+      tags,
+      revalidate: revalidateSeconds,
+    });
+    return await cachedFn();
+  } catch {
+    // Gracefully run uncached outside Next.js server request context (e.g. scripts/CLI)
+    return fetcher();
+  }
+}
+
+function revalidateNextTag(tag: string): void {
+  if (!isCacheEnabled()) return;
+  try {
+    revalidateTag(tag);
+  } catch {
+    // Ignore when called outside Next.js request lifecycle
+  }
+}
+
 export function invalidateCatalogueCache(): void {
   const c = getRepoCache();
+  c.catalogueNavPublic = undefined;
   c.cataloguePublic = undefined;
   c.catalogueAll = undefined;
+  c.adminDashboardSummary = undefined;
+  revalidateNextTag('catalogue');
 }
 
 export function invalidateWorkshopsCache(): void {
   const c = getRepoCache();
   c.workshopsPublic = undefined;
   c.workshopsAll = undefined;
+  c.adminDashboardSummary = undefined;
+  revalidateNextTag('workshops');
 }
 
 export function invalidateJournalCache(): void {
   const c = getRepoCache();
   c.journalPublic = undefined;
   c.journalAll = undefined;
+  revalidateNextTag('journal');
 }
 
 export function invalidateSiteSettingsCache(): void {
-  getRepoCache().siteSettings = undefined;
+  const c = getRepoCache();
+  c.siteSettings = undefined;
+  c.rawSiteSettings = undefined;
+  revalidateNextTag('site-settings');
+}
+
+export function invalidateDashboardSummaryCache(): void {
+  getRepoCache().adminDashboardSummary = undefined;
 }
 
 export function invalidateUserProfileCache(uid?: string): void {
   const c = getRepoCache();
   c.adminUsers = undefined;
+  c.adminDashboardSummary = undefined;
   if (uid) {
     c.userProfiles.delete(uid);
   } else {
@@ -235,7 +308,10 @@ export function getUseDefaultSettingsRule(): boolean {
   const db = getAdminDb();
   if (!db) {
     if (!fs.existsSync(LOCAL_STORE_PATH)) {
-      getRepoCache().useDefaultSettingsRule = undefined;
+      const c = getRepoCache();
+      c.useDefaultSettingsRule = undefined;
+      c.siteSettings = undefined;
+      c.rawSiteSettings = undefined;
       return true;
     }
     const localFlag = readLocalStore().useDefaultSettingsRule;
@@ -362,6 +438,90 @@ function mergeById<T extends { id: string }>(base: T[], incoming: T[] | null): T
   return Array.from(map.values());
 }
 
+export async function getCatalogueNavData(): Promise<{
+  groups: GroupRecord[];
+  themes: ThemeRecord[];
+}> {
+  if (isCacheEnabled()) {
+    const cache = getRepoCache();
+    if (cache.cataloguePublic && cache.cataloguePublic.expiresAt > Date.now()) {
+      return {
+        groups: cache.cataloguePublic.data.groups,
+        themes: cache.cataloguePublic.data.themes,
+      };
+    }
+    if (cache.catalogueNavPublic && cache.catalogueNavPublic.expiresAt > Date.now()) {
+      return cache.catalogueNavPublic.data;
+    }
+  }
+
+  const data = await runCachedQuery(
+    ['catalogue-nav-public'],
+    ['catalogue'],
+    NEXT_CACHE_REVALIDATE_SECONDS,
+    async () => {
+      const db = getAdminDb();
+      if (!db) {
+        const localHasFile = fs.existsSync(LOCAL_STORE_PATH);
+        const store = readLocalStore();
+        const [restGroups, restThemes] = localHasFile
+          ? [null, null]
+          : await Promise.all([
+              fetchPublicCollectionFromRest<GroupRecord>('groups'),
+              fetchPublicCollectionFromRest<ThemeRecord>('themes'),
+            ]);
+        const groups = mergeById(store.groups, restGroups)
+          .filter((g) => g.status === 'live' || g.status === 'coming_soon')
+          .sort((a, b) => a.order - b.order);
+        const themes = mergeById(store.themes, restThemes)
+          .filter((t) => t.status === 'live' || t.status === 'coming_soon')
+          .sort((a, b) => a.order - b.order);
+        return { groups, themes };
+      }
+
+      const [gSnap, tSnap] = await Promise.all([
+        db.collection('groups').get(),
+        db.collection('themes').get(),
+      ]);
+      if (gSnap.empty) {
+        await ensureFirestoreSeeded();
+        const [gRetry, tRetry] = await Promise.all([
+          db.collection('groups').get(),
+          db.collection('themes').get(),
+        ]);
+        return {
+          groups: gRetry.docs
+            .map((d) => d.data() as GroupRecord)
+            .filter((g) => g.status === 'live' || g.status === 'coming_soon')
+            .sort((a, b) => (a.order ?? 999) - (b.order ?? 999)),
+          themes: tRetry.docs
+            .map((d) => d.data() as ThemeRecord)
+            .filter((t) => t.status === 'live' || t.status === 'coming_soon')
+            .sort((a, b) => (a.order ?? 999) - (b.order ?? 999)),
+        };
+      }
+      return {
+        groups: gSnap.docs
+          .map((d) => d.data() as GroupRecord)
+          .filter((g) => g.status === 'live' || g.status === 'coming_soon')
+          .sort((a, b) => (a.order ?? 999) - (b.order ?? 999)),
+        themes: tSnap.docs
+          .map((d) => d.data() as ThemeRecord)
+          .filter((t) => t.status === 'live' || t.status === 'coming_soon')
+          .sort((a, b) => (a.order ?? 999) - (b.order ?? 999)),
+      };
+    }
+  );
+
+  if (isCacheEnabled()) {
+    getRepoCache().catalogueNavPublic = {
+      data,
+      expiresAt: Date.now() + PUBLIC_CACHE_TTL_MS,
+    };
+  }
+  return data;
+}
+
 export async function getAllCatalogueData(includeNonPublic = false) {
   if (isCacheEnabled()) {
     const cache = getRepoCache();
@@ -370,14 +530,115 @@ export async function getAllCatalogueData(includeNonPublic = false) {
       return entry.data;
     }
   }
-  const data = await _fetchCatalogueData(includeNonPublic);
+  const data = includeNonPublic
+    ? await _fetchCatalogueData(true)
+    : await runCachedQuery(
+        ['catalogue-public-all'],
+        ['catalogue'],
+        NEXT_CACHE_REVALIDATE_SECONDS,
+        () => _fetchCatalogueData(false)
+      );
   if (isCacheEnabled()) {
     const cache = getRepoCache();
     const entry = { data, expiresAt: Date.now() + PUBLIC_CACHE_TTL_MS };
     if (includeNonPublic) cache.catalogueAll = entry;
-    else cache.cataloguePublic = entry;
+    else {
+      cache.cataloguePublic = entry;
+      cache.catalogueNavPublic = {
+        data: { groups: data.groups, themes: data.themes },
+        expiresAt: entry.expiresAt,
+      };
+    }
   }
   return data;
+}
+
+export async function getCatalogueParts(
+  parts: CataloguePart[],
+  includeNonPublic = true
+): Promise<Partial<Awaited<ReturnType<typeof _fetchCatalogueData>>>> {
+  const uniqueParts = Array.from(new Set(parts));
+  const db = getAdminDb();
+  const filterStatus = <T extends { status: string }>(arr: T[]) =>
+    includeNonPublic ? arr : arr.filter((x) => x.status === 'live' || x.status === 'coming_soon');
+
+  if (!db) {
+    const store = readLocalStore();
+    const out: Partial<Awaited<ReturnType<typeof _fetchCatalogueData>>> = {};
+    if (uniqueParts.includes('groups')) {
+      out.groups = filterStatus(store.groups).sort((a, b) => a.order - b.order);
+    }
+    if (uniqueParts.includes('themes')) {
+      out.themes = filterStatus(store.themes).sort((a, b) => a.order - b.order);
+    }
+    if (uniqueParts.includes('artworks')) {
+      out.artworks = filterStatus(store.artworks).sort((a, b) => a.featuredOrder - b.featuredOrder);
+    }
+    if (uniqueParts.includes('sizes')) {
+      out.sizes = [...store.sizes].sort((a, b) => a.slotIndex - b.slotIndex);
+    }
+    if (uniqueParts.includes('custom_categories')) {
+      out.customCategories = filterStatus(store.customCategories).sort((a, b) => a.order - b.order);
+    }
+    if (uniqueParts.includes('subtypes')) {
+      out.subtypes = filterStatus(store.subtypes || SEED_SUBTYPES).sort((a, b) => a.order - b.order);
+    }
+    return out;
+  }
+
+  const [gSnap, tSnap, aSnap, sSnap, cSnap, subSnap] = await Promise.all([
+    uniqueParts.includes('groups') ? db.collection('groups').get() : Promise.resolve(null),
+    uniqueParts.includes('themes') ? db.collection('themes').get() : Promise.resolve(null),
+    uniqueParts.includes('artworks') ? db.collection('artworks').get() : Promise.resolve(null),
+    uniqueParts.includes('sizes') ? db.collection('sizes').get() : Promise.resolve(null),
+    uniqueParts.includes('custom_categories')
+      ? db.collection('customCategories').get()
+      : Promise.resolve(null),
+    uniqueParts.includes('subtypes') ? db.collection('subtypes').get() : Promise.resolve(null),
+  ]);
+
+  const out: Partial<Awaited<ReturnType<typeof _fetchCatalogueData>>> = {};
+  if (gSnap) {
+    out.groups = filterStatus(
+      gSnap.docs
+        .map((d) => d.data() as GroupRecord)
+        .sort((a, b) => (a.order ?? 999) - (b.order ?? 999))
+    );
+  }
+  if (tSnap) {
+    out.themes = filterStatus(
+      tSnap.docs
+        .map((d) => d.data() as ThemeRecord)
+        .sort((a, b) => (a.order ?? 999) - (b.order ?? 999))
+    );
+  }
+  if (aSnap) {
+    out.artworks = filterStatus(
+      aSnap.docs
+        .map((d) => d.data() as ArtworkRecord)
+        .sort((a, b) => (a.featuredOrder ?? 999) - (b.featuredOrder ?? 999))
+    );
+  }
+  if (sSnap) {
+    out.sizes = (sSnap.empty ? SEED_SIZES : sSnap.docs.map((d) => d.data() as MasterSize)).sort(
+      (a, b) => (a.slotIndex ?? 999) - (b.slotIndex ?? 999)
+    );
+  }
+  if (cSnap) {
+    out.customCategories = filterStatus(
+      cSnap.docs
+        .map((d) => d.data() as CustomCategoryRecord)
+        .sort((a, b) => (a.order ?? 999) - (b.order ?? 999))
+    );
+  }
+  if (subSnap) {
+    out.subtypes = filterStatus(
+      subSnap.docs
+        .map((d) => d.data() as SubtypeRecord)
+        .sort((a, b) => (a.order ?? 999) - (b.order ?? 999))
+    );
+  }
+  return out;
 }
 
 async function _fetchCatalogueData(includeNonPublic = false) {
@@ -427,9 +688,7 @@ async function _fetchCatalogueData(includeNonPublic = false) {
     };
   }
 
-  await ensureFirestoreSeeded();
-
-  const [gSnap, tSnap, aSnap, sSnap, cSnap, subSnap] = await Promise.all([
+  let [gSnap, tSnap, aSnap, sSnap, cSnap, subSnap] = await Promise.all([
     db.collection('groups').get(),
     db.collection('themes').get(),
     db.collection('artworks').get(),
@@ -437,6 +696,18 @@ async function _fetchCatalogueData(includeNonPublic = false) {
     db.collection('customCategories').get(),
     db.collection('subtypes').get(),
   ]);
+
+  if (gSnap.empty || subSnap.empty) {
+    await ensureFirestoreSeeded();
+    [gSnap, tSnap, aSnap, sSnap, cSnap, subSnap] = await Promise.all([
+      db.collection('groups').get(),
+      db.collection('themes').get(),
+      db.collection('artworks').get(),
+      db.collection('sizes').get(),
+      db.collection('customCategories').get(),
+      db.collection('subtypes').get(),
+    ]);
+  }
 
   const filterStatus = <T extends { status: string }>(arr: T[]) =>
     includeNonPublic ? arr : arr.filter((x) => x.status === 'live' || x.status === 'coming_soon');
@@ -523,13 +794,186 @@ async function fetchPublicSiteSettingsFromRest(): Promise<Partial<SiteSettingsHo
   return fetchPublicDocFromRest<SiteSettingsHome>('siteSettings', 'home');
 }
 
-export async function getSiteSettings(): Promise<SiteSettingsHome> {
-  // Default Rule ON: Zero Firestore reads for siteSettings / notificationSettings / branding
-  if (getUseDefaultSettingsRule()) {
-    return {
-      ...structuredClone(SEED_SITE_SETTINGS),
-      useDefaultSettingsRule: true,
+function resolveToggleFlags(
+  stored: Partial<SiteSettingsHome> | null | undefined,
+  overrides?: Partial<SettingsToggleFlags>
+): SettingsToggleFlags {
+  const defaultRuleOverride = getRepoCache().useDefaultSettingsRule;
+  const useDefaultSettingsRule =
+    overrides?.useDefaultSettingsRule ??
+    (typeof stored?.useDefaultSettingsRule === 'boolean'
+      ? stored.useDefaultSettingsRule
+      : typeof defaultRuleOverride === 'boolean'
+      ? defaultRuleOverride
+      : process.env.RCA_CUSTOM_SITE_SETTINGS === 'true'
+      ? false
+      : true);
+
+  const useHardcodedAbout =
+    overrides?.useHardcodedAbout ??
+    (typeof stored?.useHardcodedAbout === 'boolean' ? stored.useHardcodedAbout : true);
+
+  const useHardcodedReels =
+    overrides?.useHardcodedReels ??
+    (typeof stored?.useHardcodedReels === 'boolean' ? stored.useHardcodedReels : true);
+
+  const useHardcodedJournalCopy =
+    overrides?.useHardcodedJournalCopy ??
+    (typeof stored?.useHardcodedJournalCopy === 'boolean'
+      ? stored.useHardcodedJournalCopy
+      : true);
+
+  return {
+    useDefaultSettingsRule,
+    useHardcodedAbout,
+    useHardcodedReels,
+    useHardcodedJournalCopy,
+  };
+}
+
+export function resolveEffectiveSiteSettings(
+  stored: Partial<SiteSettingsHome> | null | undefined,
+  overrides?: Partial<SettingsToggleFlags>
+): SiteSettingsHome {
+  const seed = structuredClone(SEED_SITE_SETTINGS);
+  const flags = resolveToggleFlags(stored, overrides);
+
+  const base: SiteSettingsHome = flags.useDefaultSettingsRule
+    ? seed
+    : {
+        ...seed,
+        ...(stored || {}),
+      };
+
+  // About section toggle (independent of global Default Rule)
+  if (flags.useHardcodedAbout) {
+    base.about = structuredClone(SEED_SITE_SETTINGS.about);
+  } else {
+    base.about = {
+      ...structuredClone(SEED_SITE_SETTINGS.about),
+      ...(stored?.about || {}),
     };
+  }
+
+  // Reels section toggle (independent of global Default Rule)
+  if (flags.useHardcodedReels) {
+    base.reels = structuredClone(SEED_SITE_SETTINGS.reels);
+    base.reelsEyebrow = SEED_SITE_SETTINGS.reelsEyebrow;
+    base.reelsTitle = SEED_SITE_SETTINGS.reelsTitle;
+  } else {
+    base.reels = Array.isArray(stored?.reels)
+      ? stored.reels
+      : structuredClone(SEED_SITE_SETTINGS.reels);
+    base.reelsEyebrow = stored?.reelsEyebrow ?? SEED_SITE_SETTINGS.reelsEyebrow;
+    base.reelsTitle = stored?.reelsTitle ?? SEED_SITE_SETTINGS.reelsTitle;
+  }
+
+  // Journal surrounding copy toggle (Journal posts themselves always come from Firestore)
+  if (flags.useHardcodedJournalCopy) {
+    base.journalEyebrow = SEED_SITE_SETTINGS.journalEyebrow;
+    base.journalTitle = SEED_SITE_SETTINGS.journalTitle;
+    base.journalPageEyebrow = SEED_SITE_SETTINGS.journalPageEyebrow;
+    base.journalPageTitle = SEED_SITE_SETTINGS.journalPageTitle;
+    base.journalPageSubtitle = SEED_SITE_SETTINGS.journalPageSubtitle;
+    base.journalPreviewIds = [...SEED_SITE_SETTINGS.journalPreviewIds];
+  } else {
+    base.journalEyebrow = stored?.journalEyebrow ?? SEED_SITE_SETTINGS.journalEyebrow;
+    base.journalTitle = stored?.journalTitle ?? SEED_SITE_SETTINGS.journalTitle;
+    base.journalPageEyebrow =
+      stored?.journalPageEyebrow ?? SEED_SITE_SETTINGS.journalPageEyebrow;
+    base.journalPageTitle = stored?.journalPageTitle ?? SEED_SITE_SETTINGS.journalPageTitle;
+    base.journalPageSubtitle =
+      stored?.journalPageSubtitle ?? SEED_SITE_SETTINGS.journalPageSubtitle;
+    base.journalPreviewIds = Array.isArray(stored?.journalPreviewIds)
+      ? stored.journalPreviewIds
+      : [...SEED_SITE_SETTINGS.journalPreviewIds];
+  }
+
+  return {
+    ...base,
+    ...flags,
+  };
+}
+
+async function fetchRawSiteSettingsFromStore(): Promise<Partial<SiteSettingsHome> | null> {
+  if (isCacheEnabled()) {
+    const cached = getRepoCache().rawSiteSettings;
+    if (cached && cached.expiresAt > Date.now()) {
+      return cached.data;
+    }
+  }
+
+  const db = getAdminDb();
+  let raw: Partial<SiteSettingsHome> | null = null;
+
+  if (!db) {
+    const localHasFile = fs.existsSync(LOCAL_STORE_PATH);
+    if (localHasFile) {
+      const store = readLocalStore();
+      raw = {
+        ...(store.siteSettings || {}),
+        ...(typeof store.useDefaultSettingsRule === 'boolean'
+          ? { useDefaultSettingsRule: store.useDefaultSettingsRule }
+          : {}),
+      };
+    } else if (!getUseDefaultSettingsRule()) {
+      raw = await fetchPublicSiteSettingsFromRest();
+    }
+  } else {
+    raw = await runCachedQuery(
+      ['site-settings-raw'],
+      ['site-settings'],
+      3600,
+      async () => {
+        const snap = await db.collection('siteSettings').doc('home').get();
+        return snap.exists ? (snap.data() as Partial<SiteSettingsHome>) : null;
+      }
+    );
+  }
+
+  if (isCacheEnabled()) {
+    getRepoCache().rawSiteSettings = {
+      data: raw,
+      expiresAt: Date.now() + SETTINGS_CACHE_TTL_MS,
+    };
+  }
+  return raw;
+}
+
+/**
+ * Returns the actual stored Firestore/local form data (merged onto seed defaults for empty fields),
+ * NEVER overwritten by hardcoded defaults just because a toggle is ON.
+ * Used by Admin forms so toggling Hardcoded ON/OFF never erases previously entered Firestore data.
+ */
+export async function getRawStoredSiteSettings(): Promise<SiteSettingsHome> {
+  const raw = await fetchRawSiteSettingsFromStore();
+  const flags = resolveToggleFlags(raw);
+  const seed = structuredClone(SEED_SITE_SETTINGS);
+  return {
+    ...seed,
+    ...(raw || {}),
+    about: {
+      ...seed.about,
+      ...(raw?.about || {}),
+    },
+    ...flags,
+  };
+}
+
+export async function getSiteSettings(): Promise<SiteSettingsHome> {
+  if (process.env.RCA_FORCE_DEFAULT_SETTINGS === 'true') {
+    return resolveEffectiveSiteSettings(null, {
+      useDefaultSettingsRule: true,
+      useHardcodedAbout: true,
+      useHardcodedReels: true,
+      useHardcodedJournalCopy: true,
+    });
+  }
+
+  const db = getAdminDb();
+  if (!db && !fs.existsSync(LOCAL_STORE_PATH) && getUseDefaultSettingsRule()) {
+    // Local zero-read default mode when no local store file exists
+    return resolveEffectiveSiteSettings(null, { useDefaultSettingsRule: true });
   }
 
   if (isCacheEnabled()) {
@@ -539,32 +983,8 @@ export async function getSiteSettings(): Promise<SiteSettingsHome> {
     }
   }
 
-  const db = getAdminDb();
-  let resolved: SiteSettingsHome;
-  if (!db) {
-    const localHasFile = fs.existsSync(LOCAL_STORE_PATH);
-    const localSettings = readLocalStore().siteSettings;
-    if (localHasFile) {
-      resolved = { ...SEED_SITE_SETTINGS, ...localSettings, useDefaultSettingsRule: false };
-    } else {
-      const restSettings = await fetchPublicSiteSettingsFromRest();
-      resolved = {
-        ...SEED_SITE_SETTINGS,
-        ...localSettings,
-        ...(restSettings || {}),
-        useDefaultSettingsRule: false,
-      };
-    }
-  } else {
-    const snap = await db.collection('siteSettings').doc('home').get();
-    resolved = snap.exists
-      ? {
-          ...SEED_SITE_SETTINGS,
-          ...(snap.data() as Partial<SiteSettingsHome>),
-          useDefaultSettingsRule: false,
-        }
-      : { ...SEED_SITE_SETTINGS, useDefaultSettingsRule: false };
-  }
+  const raw = await fetchRawSiteSettingsFromStore();
+  const resolved = resolveEffectiveSiteSettings(raw);
 
   if (isCacheEnabled()) {
     getRepoCache().siteSettings = {
@@ -583,7 +1003,14 @@ export async function getWorkshopsData(includeDraft = false) {
       return entry.data;
     }
   }
-  const data = await _fetchWorkshopsData(includeDraft);
+  const data = includeDraft
+    ? await _fetchWorkshopsData(true)
+    : await runCachedQuery(
+        ['workshops-public'],
+        ['workshops'],
+        NEXT_CACHE_REVALIDATE_SECONDS,
+        () => _fetchWorkshopsData(false)
+      );
   if (isCacheEnabled()) {
     const cache = getRepoCache();
     const entry = { data, expiresAt: Date.now() + PUBLIC_CACHE_TTL_MS };
@@ -591,6 +1018,63 @@ export async function getWorkshopsData(includeDraft = false) {
     else cache.workshopsPublic = entry;
   }
   return data;
+}
+
+export async function getWorkshopsParts(
+  parts: WorkshopPart[],
+  includeDraft = true
+): Promise<Partial<Awaited<ReturnType<typeof _fetchWorkshopsData>>>> {
+  const uniqueParts = Array.from(new Set(parts));
+  const db = getAdminDb();
+
+  if (!db) {
+    const store = readLocalStore();
+    const out: Partial<Awaited<ReturnType<typeof _fetchWorkshopsData>>> = {};
+    if (uniqueParts.includes('config')) {
+      out.config = { ...SEED_WORKSHOP_CONFIG, ...store.workshopConfig };
+    }
+    if (uniqueParts.includes('cities')) {
+      out.cities = includeDraft ? store.cities : store.cities.filter((c) => c.active);
+    }
+    if (uniqueParts.includes('events')) {
+      const events = applyWorkshopAutoArchive(store.workshopEvents).sort((a, b) =>
+        a.date.localeCompare(b.date)
+      );
+      out.events = includeDraft
+        ? events
+        : events.filter((e) => e.status === 'live' || e.status === 'archived');
+    }
+    return out;
+  }
+
+  const [cfgSnap, citySnap, evSnap] = await Promise.all([
+    uniqueParts.includes('config')
+      ? db.collection('workshops').doc('config').get()
+      : Promise.resolve(null),
+    uniqueParts.includes('cities') ? db.collection('cities').get() : Promise.resolve(null),
+    uniqueParts.includes('events') ? db.collection('workshopEvents').get() : Promise.resolve(null),
+  ]);
+
+  const out: Partial<Awaited<ReturnType<typeof _fetchWorkshopsData>>> = {};
+  if (cfgSnap) {
+    out.config = cfgSnap.exists
+      ? { ...SEED_WORKSHOP_CONFIG, ...(cfgSnap.data() as Partial<WorkshopConfig>) }
+      : SEED_WORKSHOP_CONFIG;
+  }
+  if (citySnap) {
+    const allCities = citySnap.docs.map((d) => d.data() as CityRecord);
+    out.cities = includeDraft ? allCities : allCities.filter((c) => c.active);
+  }
+  if (evSnap) {
+    const rawEvents = evSnap.docs.map((d) => d.data() as WorkshopEventRecord);
+    const events = applyWorkshopAutoArchive(rawEvents).sort((a, b) =>
+      a.date.localeCompare(b.date)
+    );
+    out.events = includeDraft
+      ? events
+      : events.filter((e) => e.status === 'live' || e.status === 'archived');
+  }
+  return out;
 }
 
 async function _fetchWorkshopsData(includeDraft = false) {
@@ -637,13 +1121,20 @@ async function _fetchWorkshopsData(includeDraft = false) {
     };
   }
 
-  await ensureFirestoreSeeded();
-
-  const [cfgSnap, citySnap, evSnap] = await Promise.all([
+  let [cfgSnap, citySnap, evSnap] = await Promise.all([
     db.collection('workshops').doc('config').get(),
     db.collection('cities').get(),
     db.collection('workshopEvents').get(),
   ]);
+
+  if (evSnap.empty && !cfgSnap.exists) {
+    await ensureFirestoreSeeded();
+    [cfgSnap, citySnap, evSnap] = await Promise.all([
+      db.collection('workshops').doc('config').get(),
+      db.collection('cities').get(),
+      db.collection('workshopEvents').get(),
+    ]);
+  }
 
   const config: WorkshopConfig = cfgSnap.exists
     ? { ...SEED_WORKSHOP_CONFIG, ...(cfgSnap.data() as Partial<WorkshopConfig>) }
@@ -670,7 +1161,14 @@ export async function getJournalPosts(includeNonLive = false): Promise<JournalPo
       return entry.data;
     }
   }
-  const posts = await _fetchJournalPosts(includeNonLive);
+  const posts = includeNonLive
+    ? await _fetchJournalPosts(true)
+    : await runCachedQuery(
+        ['journal-public'],
+        ['journal'],
+        NEXT_CACHE_REVALIDATE_SECONDS,
+        () => _fetchJournalPosts(false)
+      );
   if (isCacheEnabled()) {
     const cache = getRepoCache();
     const entry = { data: posts, expiresAt: Date.now() + PUBLIC_CACHE_TTL_MS };
@@ -691,8 +1189,11 @@ async function _fetchJournalPosts(includeNonLive = false): Promise<JournalPostRe
     const filtered = includeNonLive ? posts : posts.filter((p) => p.status === 'live');
     return [...filtered].sort((a, b) => b.publishedAt.localeCompare(a.publishedAt));
   }
-  await ensureFirestoreSeeded();
-  const snap = await db.collection('journal').get();
+  let snap = await db.collection('journal').get();
+  if (snap.empty) {
+    await ensureFirestoreSeeded();
+    snap = await db.collection('journal').get();
+  }
   const posts = snap.docs.map((d) => d.data() as JournalPostRecord);
   const filtered = includeNonLive ? posts : posts.filter((p) => p.status === 'live');
   return [...filtered].sort((a, b) => b.publishedAt.localeCompare(a.publishedAt));
@@ -818,6 +1319,7 @@ function buildNormalizedDbDoc<T extends Record<string, unknown>>(
 export async function createEnquiry(
   input: Omit<EnquiryRecord, 'id' | 'status' | 'createdAt'>
 ): Promise<EnquiryRecord> {
+  invalidateDashboardSummaryCache();
   const record: EnquiryRecord = {
     ...input,
     id: `enq_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
@@ -865,6 +1367,7 @@ export async function listEnquiries(): Promise<EnquiryRecord[]> {
 export async function createWorkshopRegistration(
   input: Omit<WorkshopRegistrationRecord, 'id' | 'status' | 'createdAt'>
 ): Promise<WorkshopRegistrationRecord> {
+  invalidateDashboardSummaryCache();
   const record: WorkshopRegistrationRecord = {
     ...input,
     id: `wsreg_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
@@ -950,6 +1453,7 @@ export async function updateWorkshopRegistrationStatus(
   status: WorkshopRegistrationStatus,
   linkedOrderRef?: string
 ): Promise<void> {
+  invalidateDashboardSummaryCache();
   const db = getAdminDb();
   if (!db) {
     const store = readLocalStore();
@@ -970,6 +1474,7 @@ export async function updateWorkshopRegistrationStatus(
 export async function createContactMessage(
   input: Omit<ContactMessageRecord, 'id' | 'status' | 'createdAt'>
 ): Promise<ContactMessageRecord> {
+  invalidateDashboardSummaryCache();
   const cleanInput: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(input)) {
     if (v !== undefined) cleanInput[k] = v;
@@ -1022,6 +1527,7 @@ export async function updateContactMessageStatus(
   id: string,
   status: ContactMessageStatus
 ): Promise<void> {
+  invalidateDashboardSummaryCache();
   const db = getAdminDb();
   if (!db) {
     const store = readLocalStore();
@@ -1035,11 +1541,24 @@ export async function updateContactMessageStatus(
   await db.collection('contactMessages').doc(id).update({ status });
 }
 
+export async function deleteContactMessage(id: string): Promise<void> {
+  invalidateDashboardSummaryCache();
+  const db = getAdminDb();
+  if (!db) {
+    const store = readLocalStore();
+    store.contactMessages = store.contactMessages.filter((m) => m.id !== id);
+    writeLocalStore(store);
+    return;
+  }
+  await db.collection('contactMessages').doc(id).delete();
+}
+
 export async function updateEnquiryStatus(
   id: string,
   status: EnquiryRecord['status'],
   linkedOrderRef?: string
 ): Promise<void> {
+  invalidateDashboardSummaryCache();
   const db = getAdminDb();
   if (!db) {
     const store = readLocalStore();
@@ -1171,6 +1690,7 @@ export async function createOrder(params: {
   notes: string;
   actorEmail: string;
 }): Promise<OrderRecord> {
+  invalidateDashboardSummaryCache();
   const orderRef = await generateNextOrderRef();
   const items: OrderLineItem[] = params.items.map((item) => ({
     ...item,
@@ -1459,6 +1979,7 @@ export async function updateOrderDetails(
   patch: Partial<Pick<OrderRecord, 'status' | 'shippingInr' | 'discountInr' | 'notes'>>,
   actorEmail: string
 ): Promise<OrderRecord | null> {
+  invalidateDashboardSummaryCache();
   const existing = await getOrderById(orderId);
   if (!existing) return null;
 
@@ -1642,6 +2163,7 @@ export async function markPaymentAndRecomputeOrder(params: {
   auditAction: string;
   auditDetails: string;
 }): Promise<{ order: OrderRecord; payment: PaymentRecord } | null> {
+  invalidateDashboardSummaryCache();
   const db = getAdminDb();
   const now = new Date().toISOString();
 
@@ -1881,37 +2403,131 @@ export async function saveSizes(sizes: MasterSize[]): Promise<void> {
   await batch.commit();
 }
 
+export async function updateSiteSettingsToggles(
+  toggles: Partial<SettingsToggleFlags>
+): Promise<void> {
+  const cleanToggles = stripUndefinedDeep(toggles);
+  if (typeof cleanToggles.useDefaultSettingsRule === 'boolean') {
+    setUseDefaultSettingsRule(cleanToggles.useDefaultSettingsRule);
+  }
+  invalidateSiteSettingsCache();
+
+  const db = getAdminDb();
+  if (!db) {
+    const store = readLocalStore();
+    store.siteSettings = {
+      ...(store.siteSettings || SEED_SITE_SETTINGS),
+      ...cleanToggles,
+    };
+    if (typeof cleanToggles.useDefaultSettingsRule === 'boolean') {
+      store.useDefaultSettingsRule = cleanToggles.useDefaultSettingsRule;
+    }
+    writeLocalStore(store);
+    return;
+  }
+
+  await db.collection('siteSettings').doc('home').set(cleanToggles, { merge: true });
+}
+
+export async function saveSiteSettingsSection(
+  patch: Partial<SiteSettingsHome>
+): Promise<void> {
+  const cleanPatch = stripUndefinedDeep(patch);
+  invalidateSiteSettingsCache();
+
+  const db = getAdminDb();
+  if (!db) {
+    const store = readLocalStore();
+    store.siteSettings = {
+      ...(store.siteSettings || SEED_SITE_SETTINGS),
+      ...cleanPatch,
+    };
+    writeLocalStore(store);
+    return;
+  }
+
+  await db.collection('siteSettings').doc('home').set(cleanPatch, { merge: true });
+}
+
 export async function saveSiteSettings(
   settings: SiteSettingsHome,
-  options?: { resetToDefaultRule?: boolean }
+  options?: { resetToDefaultRule?: boolean; preserveToggles?: boolean }
 ): Promise<void> {
   if (options?.resetToDefaultRule) {
-    setUseDefaultSettingsRule(true);
+    await updateSiteSettingsToggles({ useDefaultSettingsRule: true });
+    return;
+  }
+
+  if (options?.preserveToggles) {
+    const currentRaw = await fetchRawSiteSettingsFromStore();
+    const currentFlags = resolveToggleFlags(currentRaw);
+    const mergedFlags: SettingsToggleFlags = {
+      useDefaultSettingsRule:
+        typeof settings.useDefaultSettingsRule === 'boolean'
+          ? settings.useDefaultSettingsRule
+          : currentFlags.useDefaultSettingsRule,
+      useHardcodedAbout:
+        typeof settings.useHardcodedAbout === 'boolean'
+          ? settings.useHardcodedAbout
+          : currentFlags.useHardcodedAbout,
+      useHardcodedReels:
+        typeof settings.useHardcodedReels === 'boolean'
+          ? settings.useHardcodedReels
+          : currentFlags.useHardcodedReels,
+      useHardcodedJournalCopy:
+        typeof settings.useHardcodedJournalCopy === 'boolean'
+          ? settings.useHardcodedJournalCopy
+          : currentFlags.useHardcodedJournalCopy,
+    };
+
+    setUseDefaultSettingsRule(mergedFlags.useDefaultSettingsRule);
+    const clean = stripUndefinedDeep({
+      ...settings,
+      ...mergedFlags,
+    });
     invalidateSiteSettingsCache();
+
+    const db = getAdminDb();
+    if (!db) {
+      const store = readLocalStore();
+      store.siteSettings = clean;
+      store.useDefaultSettingsRule = mergedFlags.useDefaultSettingsRule;
+      writeLocalStore(store);
+      return;
+    }
+    await db.collection('siteSettings').doc('home').set(clean, { merge: true });
     return;
   }
 
   setUseDefaultSettingsRule(false);
+  const currentRaw = await fetchRawSiteSettingsFromStore();
+  const currentFlags = resolveToggleFlags(currentRaw);
   const clean = stripUndefinedDeep({
     ...settings,
     useDefaultSettingsRule: false,
+    useHardcodedAbout:
+      typeof settings.useHardcodedAbout === 'boolean'
+        ? settings.useHardcodedAbout
+        : currentFlags.useHardcodedAbout,
+    useHardcodedReels:
+      typeof settings.useHardcodedReels === 'boolean'
+        ? settings.useHardcodedReels
+        : currentFlags.useHardcodedReels,
+    useHardcodedJournalCopy:
+      typeof settings.useHardcodedJournalCopy === 'boolean'
+        ? settings.useHardcodedJournalCopy
+        : currentFlags.useHardcodedJournalCopy,
   });
+  invalidateSiteSettingsCache();
   const db = getAdminDb();
   if (!db) {
     const store = readLocalStore();
     store.siteSettings = clean;
     store.useDefaultSettingsRule = false;
     writeLocalStore(store);
-    invalidateSiteSettingsCache();
     return;
   }
-  await db.collection('siteSettings').doc('home').set(clean);
-  if (isCacheEnabled()) {
-    getRepoCache().siteSettings = {
-      data: clean,
-      expiresAt: Date.now() + SETTINGS_CACHE_TTL_MS,
-    };
-  }
+  await db.collection('siteSettings').doc('home').set(clean, { merge: true });
 }
 
 export async function saveWorkshopEvent(ev: WorkshopEventRecord): Promise<void> {
@@ -2396,6 +3012,13 @@ export async function getAdminDashboardSummary(): Promise<{
   counts: AdminDashboardCounts;
   orders: OrderRecord[];
 }> {
+  if (isCacheEnabled()) {
+    const cached = getRepoCache().adminDashboardSummary;
+    if (cached && cached.expiresAt > Date.now()) {
+      return cached.data;
+    }
+  }
+
   const db = getAdminDb();
   if (!db) {
     const store = readLocalStore();
@@ -2459,7 +3082,7 @@ export async function getAdminDashboardSummary(): Promise<{
     listOrders(),
   ]);
 
-  return {
+  const result = {
     counts: {
       enquiriesTotal: enqTotalSnap.data().count,
       enquiriesNew: enqNewSnap.data().count,
@@ -2478,9 +3101,17 @@ export async function getAdminDashboardSummary(): Promise<{
     },
     orders,
   };
+  if (isCacheEnabled()) {
+    getRepoCache().adminDashboardSummary = {
+      data: result,
+      expiresAt: Date.now() + ADMIN_SUMMARY_CACHE_TTL_MS,
+    };
+  }
+  return result;
 }
 
 export async function saveMediaAsset(asset: MediaAssetRecord): Promise<void> {
+  invalidateDashboardSummaryCache();
   const db = getAdminDb();
   if (!db) {
     const store = readLocalStore();
@@ -2512,6 +3143,7 @@ export async function getMediaAssetById(id: string): Promise<MediaAssetRecord | 
 }
 
 export async function deleteMediaAsset(id: string): Promise<void> {
+  invalidateDashboardSummaryCache();
   const db = getAdminDb();
   if (!db) {
     const store = readLocalStore();

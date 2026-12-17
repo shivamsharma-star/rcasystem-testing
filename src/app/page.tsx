@@ -313,7 +313,7 @@ export default async function HomePage() {
                   {settings.journalEyebrow}
                 </p>
                 <h2 className="font-display text-3xl sm:text-4xl lg:text-5xl text-[var(--rca-ink)]">
-                  From the Journal →
+                  {settings.journalTitle || 'From the Journal →'}
                 </h2>
               </div>
               <Link

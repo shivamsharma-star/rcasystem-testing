@@ -8,10 +8,9 @@ import { Header } from '@/components/layout/Header';
 import { Footer } from '@/components/layout/Footer';
 import { ConsentBanner } from '@/components/layout/ConsentBanner';
 import { WhatsAppConcierge } from '@/components/layout/WhatsAppConcierge';
-import { AiArtConcierge } from '@/components/layout/AiArtConcierge';
 import { ScrollProgressBar } from '@/components/ui/ScrollProgressBar';
 import { LuxuryCursor } from '@/components/ui/LuxuryCursor';
-import { getAllCatalogueData, getSiteSettings } from '@/lib/firebase/repository';
+import { getCatalogueNavData, getSiteSettings } from '@/lib/firebase/repository';
 import { resolveMediaUrl } from '@/lib/mediaUrl';
 
 const siteUrl =
@@ -45,7 +44,7 @@ export default async function RootLayout({
   children: React.ReactNode;
 }>) {
   const [{ groups, themes }, settings] = await Promise.all([
-    getAllCatalogueData(false),
+    getCatalogueNavData(),
     getSiteSettings(),
   ]);
 
@@ -102,7 +101,6 @@ export default async function RootLayout({
               {children}
             </main>
             <Footer settings={settings} />
-            <AiArtConcierge brandName={settings.brandName} />
             <WhatsAppConcierge
               whatsappNumber={settings.contact.whatsappNumber}
               whatsappDisplay={settings.contact.whatsappDisplay}

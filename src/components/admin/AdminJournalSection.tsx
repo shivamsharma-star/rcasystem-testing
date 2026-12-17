@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import {
   ArrowDown,
@@ -17,11 +17,28 @@ import {
 } from 'lucide-react';
 import { resolveMediaUrl } from '@/lib/mediaUrl';
 import { CloudMediaPickerModal } from './CloudMediaPickerModal';
-import type { EntityStatus, JournalMediaItem, JournalPostRecord, MediaAssetRecord } from '@/types/rca';
+import type {
+  EntityStatus,
+  JournalMediaItem,
+  JournalPostRecord,
+  MediaAssetRecord,
+  SiteSettingsHome,
+} from '@/types/rca';
+
+export type JournalSubTab = 'posts' | 'copy';
 
 interface AdminJournalSectionProps {
   posts: JournalPostRecord[];
   mediaAssets?: MediaAssetRecord[];
+  siteSettings: SiteSettingsHome;
+  useHardcodedJournalCopy: boolean;
+  onToggleHardcodedJournalCopy: (enabled: boolean) => void | Promise<void>;
+  onUpdateSiteSettings: (next: SiteSettingsHome) => void;
+  onSaveJournalCopy: (next: SiteSettingsHome) => Promise<void>;
+  onSubTabChange?: (subTab: JournalSubTab) => void;
+  onEnsureMediaLoaded?: () => void;
+  loadingCopySettings?: boolean;
+  savingCopySettings?: boolean;
   getAuthHeaders: () => Promise<Record<string, string>>;
   uploadMedia: (
     file: File,
@@ -59,6 +76,15 @@ function isVideoUrl(url: string, kind?: string): boolean {
 export function AdminJournalSection({
   posts,
   mediaAssets = [],
+  siteSettings,
+  useHardcodedJournalCopy,
+  onToggleHardcodedJournalCopy,
+  onUpdateSiteSettings,
+  onSaveJournalCopy,
+  onSubTabChange,
+  onEnsureMediaLoaded,
+  loadingCopySettings = false,
+  savingCopySettings = false,
   getAuthHeaders,
   uploadMedia,
   onDeleteMedia,
@@ -67,10 +93,17 @@ export function AdminJournalSection({
   onNotify,
   onError,
 }: AdminJournalSectionProps) {
+  const [subTab, setSubTab] = useState<JournalSubTab>('posts');
   const [editing, setEditing] = useState<JournalPostRecord | null>(null);
   const [uploading, setUploading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [cloudPickerOpen, setCloudPickerOpen] = useState(false);
+
+  useEffect(() => {
+    if (cloudPickerOpen) {
+      onEnsureMediaLoaded?.();
+    }
+  }, [cloudPickerOpen, onEnsureMediaLoaded]);
 
   // AI Journal Writer commented out per request
   // const [aiOpen, setAiOpen] = useState(false);
@@ -150,6 +183,196 @@ export function AdminJournalSection({
 
   return (
     <div className="space-y-6">
+      {/* Sub-tabs: Journal Posts (Firestore) vs Surrounding Headings & Copy (Hardcoded / Firebase) */}
+      <div className="flex flex-wrap gap-2 border-b border-[var(--rca-border)] pb-3">
+        {(
+          [
+            ['posts', `Journal Articles (${posts.length}) · Firestore`],
+            ['copy', 'Surrounding Headings & Copy (Hardcoded / Firebase)'],
+          ] as const
+        ).map(([id, label]) => (
+          <button
+            key={id}
+            type="button"
+            onClick={() => {
+              setSubTab(id);
+              onSubTabChange?.(id);
+            }}
+            className={`border px-3.5 py-2 font-ui text-[11px] uppercase tracking-[0.12em] transition-colors ${
+              subTab === id
+                ? 'border-[var(--rca-cta-border)] bg-[var(--rca-cta-bg)] text-[var(--rca-cta-text)] font-medium'
+                : 'border-[var(--rca-border)] bg-[var(--rca-card)] text-[var(--rca-ink-secondary)] hover:border-[var(--rca-gold)]'
+            }`}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+
+      {subTab === 'copy' && (
+        <div className="space-y-6">
+          <div className="rounded-2xl border border-[var(--rca-gold)]/50 bg-[var(--rca-gold-tint)]/35 p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="space-y-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-ui text-[10px] uppercase tracking-[0.16em] rounded-full border border-[var(--rca-gold)] bg-[var(--rca-card)] px-2.5 py-0.5 text-[var(--rca-gold-text)] font-semibold">
+                  {useHardcodedJournalCopy ? 'Hardcoded Copy ON · 0 DB Reads' : 'Firebase Copy Active'}
+                </span>
+                <p className="font-display text-xl text-[var(--rca-ink)]">
+                  Journal Surrounding Headings &amp; Page Copy
+                </p>
+              </div>
+              <p className="text-xs text-[var(--rca-ink-secondary)] max-w-2xl">
+                {useHardcodedJournalCopy
+                  ? 'Hardcoded Mode is ON for surrounding Journal headings, eyebrows, and subtitles. Journal Articles themselves STILL load from Firestore. Your saved Firestore copy below is preserved.'
+                  : 'Firebase Mode is ON: Surrounding Journal headings, page copy, and featured IDs come from Firestore. Toggling ON/OFF never deletes your saved Firestore data.'}
+              </p>
+            </div>
+            <div className="flex items-center gap-3 shrink-0">
+              <button
+                type="button"
+                role="switch"
+                aria-checked={useHardcodedJournalCopy}
+                onClick={() => onToggleHardcodedJournalCopy(!useHardcodedJournalCopy)}
+                className={`relative inline-flex h-7 w-13 items-center rounded-full border transition-colors ${
+                  useHardcodedJournalCopy
+                    ? 'border-emerald-600 bg-emerald-600'
+                    : 'border-[var(--rca-border-strong)] bg-[var(--rca-surface-muted)]'
+                }`}
+              >
+                <span
+                  className={`inline-block h-5 w-5 transform rounded-full bg-white shadow transition-transform ${
+                    useHardcodedJournalCopy ? 'translate-x-7' : 'translate-x-1'
+                  }`}
+                />
+              </button>
+              <span className="font-ui text-[11px] uppercase tracking-[0.12em] font-medium">
+                {useHardcodedJournalCopy ? 'Hardcoded' : 'Firebase'}
+              </span>
+            </div>
+          </div>
+
+          {loadingCopySettings ? (
+            <div className="flex items-center gap-2 border border-[var(--rca-border)] bg-[var(--rca-card)] p-6 text-xs text-[var(--rca-ink-secondary)]">
+              <Loader2 className="h-4 w-4 animate-spin text-[var(--rca-gold-text)]" />
+              <span>Loading saved Firestore Journal copy...</span>
+            </div>
+          ) : (
+            <div className="border border-[var(--rca-border)] bg-[var(--rca-card)] p-6 space-y-5 text-xs">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-[var(--rca-border)] pb-4">
+                <div>
+                  <p className="font-ui text-xs uppercase tracking-[0.18em] text-[var(--rca-gold-text)]">
+                    Firestore Journal Copy Form (Preserved across toggles)
+                  </p>
+                  <h3 className="font-display text-2xl text-[var(--rca-ink)]">
+                    Homepage &amp; /journal Surrounding Text
+                  </h3>
+                </div>
+                <button
+                  type="button"
+                  disabled={savingCopySettings}
+                  onClick={() => onSaveJournalCopy(siteSettings)}
+                  className="rca-btn-primary px-6 py-2.5 text-xs disabled:opacity-60"
+                >
+                  {savingCopySettings ? 'Saving...' : 'Save Journal Copy to Firestore'}
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block font-ui uppercase tracking-[0.12em] mb-1">
+                    Homepage Section Eyebrow
+                  </label>
+                  <input
+                    value={siteSettings.journalEyebrow || ''}
+                    onChange={(e) =>
+                      onUpdateSiteSettings({ ...siteSettings, journalEyebrow: e.target.value })
+                    }
+                    placeholder="03 · Studio Journal"
+                    className="w-full border border-[var(--rca-border-strong)] px-3 py-2"
+                  />
+                </div>
+                <div>
+                  <label className="block font-ui uppercase tracking-[0.12em] mb-1">
+                    Homepage Section Heading
+                  </label>
+                  <input
+                    value={siteSettings.journalTitle || ''}
+                    onChange={(e) =>
+                      onUpdateSiteSettings({ ...siteSettings, journalTitle: e.target.value })
+                    }
+                    placeholder="From the Journal →"
+                    className="w-full border border-[var(--rca-border-strong)] px-3 py-2"
+                  />
+                </div>
+                <div>
+                  <label className="block font-ui uppercase tracking-[0.12em] mb-1">
+                    /journal Page Eyebrow
+                  </label>
+                  <input
+                    value={siteSettings.journalPageEyebrow ?? 'Studio Journal'}
+                    onChange={(e) =>
+                      onUpdateSiteSettings({ ...siteSettings, journalPageEyebrow: e.target.value })
+                    }
+                    placeholder="Studio Journal"
+                    className="w-full border border-[var(--rca-border-strong)] px-3 py-2"
+                  />
+                </div>
+                <div>
+                  <label className="block font-ui uppercase tracking-[0.12em] mb-1">
+                    /journal Page Heading
+                  </label>
+                  <input
+                    value={siteSettings.journalPageTitle ?? 'Essays, Process & Care'}
+                    onChange={(e) =>
+                      onUpdateSiteSettings({ ...siteSettings, journalPageTitle: e.target.value })
+                    }
+                    placeholder="Essays, Process & Care"
+                    className="w-full border border-[var(--rca-border-strong)] px-3 py-2"
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="block font-ui uppercase tracking-[0.12em] mb-1">
+                    /journal Page Subtitle
+                  </label>
+                  <textarea
+                    rows={2}
+                    value={
+                      siteSettings.journalPageSubtitle ??
+                      'Reflections on material craft, natural light, and commissioning contemporary art for living spaces.'
+                    }
+                    onChange={(e) =>
+                      onUpdateSiteSettings({ ...siteSettings, journalPageSubtitle: e.target.value })
+                    }
+                    className="w-full border border-[var(--rca-border-strong)] px-3 py-2"
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="block font-ui uppercase tracking-[0.12em] mb-1">
+                    Homepage Featured Journal IDs (comma-separated, optional)
+                  </label>
+                  <input
+                    value={(siteSettings.journalPreviewIds || []).join(', ')}
+                    onChange={(e) =>
+                      onUpdateSiteSettings({
+                        ...siteSettings,
+                        journalPreviewIds: e.target.value
+                          .split(',')
+                          .map((s) => s.trim())
+                          .filter(Boolean),
+                      })
+                    }
+                    placeholder="j-living-with-resin, j-commissioning-bespoke, j-lotus-pond-story"
+                    className="w-full border border-[var(--rca-border-strong)] px-3 py-2"
+                  />
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {subTab === 'posts' && (
+        <>
       {/* Header & Actions */}
       <div className="border border-[var(--rca-border)] bg-[var(--rca-card)] p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
@@ -280,6 +503,8 @@ export function AdminJournalSection({
           })
         )}
       </div>
+        </>
+      )}
 
       {/* Journal Editor Drawer */}
       {editing && (

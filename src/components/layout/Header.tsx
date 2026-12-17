@@ -312,7 +312,7 @@ export function Header({ groups, themes, settings }: HeaderProps) {
               onClick={() => setMobileOpen(false)}
               className="font-ui text-xs uppercase tracking-[0.14em] text-[var(--rca-gold-text)] py-1"
             >
-              WhatsApp Studio →
+              WhatsApp
             </a>
           </div>
 

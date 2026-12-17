@@ -1859,6 +1859,10 @@ export const SEED_JOURNAL: JournalPostRecord[] = [
 ];
 
 export const SEED_SITE_SETTINGS: SiteSettingsHome = {
+  useDefaultSettingsRule: true,
+  useHardcodedAbout: true,
+  useHardcodedReels: true,
+  useHardcodedJournalCopy: true,
   brandName: 'Richa Chandrawanshi Arts',
   brandTagline: 'Resin & Mixed-Media Studio',
   brandLogoUrl: '/api/media/drive/1idGjp08C7KLF-YrBxTvHmmyUEdUzbbAw',
@@ -1968,7 +1972,11 @@ export const SEED_SITE_SETTINGS: SiteSettingsHome = {
     },
   ],
   journalEyebrow: '03 · Studio Journal',
-  journalTitle: 'Essays & Collector Notes',
+  journalTitle: 'From the Journal →',
+  journalPageEyebrow: 'Studio Journal',
+  journalPageTitle: 'Essays, Process & Care',
+  journalPageSubtitle:
+    'Reflections on material craft, natural light, and commissioning contemporary art for living spaces.',
   reelsEyebrow: 'Atelier in Motion · Reels',
   reelsTitle: 'Inside the Resin Studio',
   brandLogosTitle: 'Trusted Across Collector Homes, Design Studios & Architectural Spaces',
@@ -2101,8 +2109,8 @@ export const SEED_SITE_SETTINGS: SiteSettingsHome = {
     email: 'richa.chandrawanshi.arts@gmail.com',
     whatsappNumber: '918660693683',
     whatsappDisplay: '+91 86606 93683',
-    instagramHandle: '@richachandrawanshiarts',
-    instagramUrl: 'https://www.instagram.com/richachandrawanshiarts/',
+    instagramHandle: '@richa.chandrawanshi.arts',
+    instagramUrl: 'https://www.instagram.com/richa.chandrawanshi.arts?lqvp=MXR0MnAxNG15ajVhaA==',
     studioCity: 'India',
   },
   legal: {

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
@@ -27,6 +27,22 @@ import type {
   ThemeRecord,
 } from '@/types/rca';
 
+export type CatalogueSubTab =
+  | 'artworks'
+  | 'groups'
+  | 'themes'
+  | 'subtypes'
+  | 'custom_categories'
+  | 'sizes';
+
+export type CataloguePartKey =
+  | 'artworks'
+  | 'groups'
+  | 'themes'
+  | 'subtypes'
+  | 'custom_categories'
+  | 'sizes';
+
 interface AdminCatalogueSectionProps {
   groups: GroupRecord[];
   themes: ThemeRecord[];
@@ -35,6 +51,10 @@ interface AdminCatalogueSectionProps {
   customCategories: CustomCategoryRecord[];
   sizes: MasterSize[];
   mediaAssets?: MediaAssetRecord[];
+  loadingSubTab?: boolean;
+  onSubTabChange?: (subTab: CatalogueSubTab) => void;
+  onEnsureParts?: (parts: CataloguePartKey[]) => void;
+  onEnsureMediaLoaded?: () => void;
   getAuthHeaders: () => Promise<Record<string, string>>;
   uploadMedia: (
     file: File,
@@ -57,13 +77,7 @@ interface AdminCatalogueSectionProps {
   onError: (msg: string) => void;
 }
 
-type CatalogueSubTab =
-  | 'artworks'
-  | 'groups'
-  | 'themes'
-  | 'subtypes'
-  | 'custom_categories'
-  | 'sizes';
+type _UnusedCatalogueSubTab = CatalogueSubTab;
 
 const STATUS_BADGE: Record<string, string> = {
   live: 'bg-emerald-500/12 text-[var(--rca-success)] border-emerald-500/35',
@@ -99,6 +113,10 @@ export function AdminCatalogueSection({
   customCategories,
   sizes,
   mediaAssets = [],
+  loadingSubTab = false,
+  onSubTabChange,
+  onEnsureParts,
+  onEnsureMediaLoaded,
   getAuthHeaders,
   uploadMedia,
   onDeleteMedia,
@@ -132,6 +150,24 @@ export function AdminCatalogueSection({
   const [cloudPickerTarget, setCloudPickerTarget] = useState<'artwork' | 'theme' | 'custom_cat' | null>(
     null
   );
+
+  useEffect(() => {
+    if (cloudPickerTarget !== null) {
+      onEnsureMediaLoaded?.();
+    }
+  }, [cloudPickerTarget, onEnsureMediaLoaded]);
+
+  useEffect(() => {
+    if (editingTheme) {
+      onEnsureParts?.(['groups']);
+    }
+  }, [editingTheme, onEnsureParts]);
+
+  useEffect(() => {
+    if (editingSubtype) {
+      onEnsureParts?.(['groups', 'themes']);
+    }
+  }, [editingSubtype, onEnsureParts]);
 
   // AI disabled in admin catalogue (commented out per request)
   // const [aiOpen, setAiOpen] = useState(false);
@@ -173,7 +209,10 @@ export function AdminCatalogueSection({
           <button
             key={id}
             type="button"
-            onClick={() => setSubTab(id)}
+            onClick={() => {
+              setSubTab(id);
+              onSubTabChange?.(id);
+            }}
             className={`border px-3.5 py-2 font-ui text-[11px] uppercase tracking-[0.12em] transition-colors ${
               subTab === id
                 ? 'border-[var(--rca-cta-border)] bg-[var(--rca-cta-bg)] text-[var(--rca-cta-text)] font-medium'
@@ -184,6 +223,13 @@ export function AdminCatalogueSection({
           </button>
         ))}
       </div>
+
+      {loadingSubTab && (
+        <div className="flex items-center gap-2 border border-[var(--rca-border)] bg-[var(--rca-canvas-warm)] px-4 py-2.5 text-xs text-[var(--rca-ink-secondary)]">
+          <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--rca-gold-text)]" />
+          <span>Loading {subTab.replace('_', ' ')} from database...</span>
+        </div>
+      )}
 
       {/* 1. ARTWORKS */}
       {subTab === 'artworks' && (
@@ -212,6 +258,7 @@ export function AdminCatalogueSection({
               <button
                 type="button"
                 onClick={() => {
+                  onEnsureParts?.(['groups', 'themes', 'subtypes', 'sizes']);
                   const ts = Date.now();
                   const defaultTheme = themes[0];
                   setEditingArtwork({
@@ -297,6 +344,7 @@ export function AdminCatalogueSection({
                   <button
                     type="button"
                     onClick={() => {
+                      onEnsureParts?.(['groups', 'themes', 'subtypes', 'sizes']);
                       setQuickSubtypeOpen(false);
                       setQuickSubtypeName('');
                       setEditingArtwork(structuredClone(art));

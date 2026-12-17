@@ -15,7 +15,7 @@ export function parseInstagramReel(rawUrl: string): {
       isSpecificPost: false,
       isDirectVideo: false,
       embedUrl: null,
-      canonicalUrl: 'https://www.instagram.com/richachandrawanshiarts/',
+      canonicalUrl: 'https://www.instagram.com/richa.chandrawanshi.arts?lqvp=MXR0MnAxNG15ajVhaA==',
       shortcode: null,
     };
   }

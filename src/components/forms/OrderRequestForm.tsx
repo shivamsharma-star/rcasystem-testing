@@ -326,7 +326,7 @@ export function OrderRequestForm({
             onClick={() => trackEvent('whatsapp_click', { context: 'order_request_confirmation' })}
             className="border border-[var(--rca-border-strong)] bg-white px-6 py-2.5 font-ui text-xs uppercase tracking-[0.16em] text-[var(--rca-ink)]"
           >
-            Message Studio on WhatsApp
+            WhatsApp
           </a>
         </div>
       </div>

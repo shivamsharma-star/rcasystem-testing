@@ -28,7 +28,7 @@ interface AuthContextValue {
   driveConnected: boolean;
   previewStaffEmail: string | null;
   enablePreviewStaff: (email: string) => void;
-  signInGoogle: () => Promise<void>;
+  signInGoogle: (options?: { includeDrive?: boolean }) => Promise<void>;
   connectDriveWithGoogle: () => Promise<boolean>;
   signInWithOneTap: (credential: string) => Promise<void>;
   toggleFavorite: (artworkId: string) => Promise<void>;
@@ -303,7 +303,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     getRedirectResult(auth)
       .then((res) => {
-        if (res) {
+        if (res && typeof window !== 'undefined' && window.location.pathname.startsWith('/admin')) {
           const oauthCred = GoogleAuthProvider.credentialFromResult(res);
           if (oauthCred?.accessToken) {
             setStoredGoogleDriveToken(oauthCred.accessToken);
@@ -321,18 +321,25 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return () => unsub();
   }, [syncRole]);
 
-  const signInGoogle = useCallback(async () => {
-    const cred = await signInWithGoogle();
-    const oauthCred = GoogleAuthProvider.credentialFromResult(cred);
-    const token = oauthCred?.accessToken || getStoredGoogleDriveToken();
-    if (token) {
-      setDriveAccessToken(token);
-    }
-    await syncRole(cred.user, token, { force: true });
-  }, [syncRole]);
+  const signInGoogle = useCallback(
+    async (options?: { includeDrive?: boolean }) => {
+      const includeDrive = Boolean(options?.includeDrive);
+      const cred = await signInWithGoogle(includeDrive);
+      let token: string | null = null;
+      if (includeDrive) {
+        const oauthCred = GoogleAuthProvider.credentialFromResult(cred);
+        token = oauthCred?.accessToken || getStoredGoogleDriveToken();
+        if (token) {
+          setDriveAccessToken(token);
+        }
+      }
+      await syncRole(cred.user, token, { force: true });
+    },
+    [syncRole]
+  );
 
   const connectDriveWithGoogle = useCallback(async () => {
-    const cred = await signInWithGoogle();
+    const cred = await signInWithGoogle(true);
     const oauthCred = GoogleAuthProvider.credentialFromResult(cred);
     const token = oauthCred?.accessToken || getStoredGoogleDriveToken();
     if (token) {

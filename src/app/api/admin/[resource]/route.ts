@@ -14,6 +14,7 @@ import {
   createOrder,
   deleteArtwork,
   deleteCity,
+  deleteContactMessage,
   deleteCustomCategory,
   deleteGroup,
   deleteJournalPost,
@@ -22,11 +23,14 @@ import {
   deleteWorkshopEvent,
   getAdminDashboardSummary,
   getAllCatalogueData,
+  getCatalogueParts,
   getJournalPosts,
   getOrderById,
+  getRawStoredSiteSettings,
   getSiteSettings,
   getUseDefaultSettingsRule,
   getWorkshopsData,
+  getWorkshopsParts,
   hydrateOrderInLocalStore,
   listAdminUsers,
   listContactMessages,
@@ -43,6 +47,7 @@ import {
   saveGroup,
   saveJournalPost,
   saveSiteSettings,
+  saveSiteSettingsSection,
   saveSizes,
   saveSubtype,
   saveTheme,
@@ -52,8 +57,12 @@ import {
   updateContactMessageStatus,
   updateEnquiryStatus,
   updateOrderDetails,
+  updateSiteSettingsToggles,
   updateUserAdminAccess,
   updateWorkshopRegistrationStatus,
+  type CataloguePart,
+  type SettingsToggleFlags,
+  type WorkshopPart,
 } from '@/lib/firebase/repository';
 import type {
   ArtworkRecord,
@@ -126,7 +135,7 @@ export async function GET(
     if (resource === 'workshop-registrations') {
       const [workshopRegistrations, workshops] = await Promise.all([
         listWorkshopRegistrations(),
-        getWorkshopsData(true),
+        getWorkshopsParts(['events'], true),
       ]);
       return NextResponse.json(
         { workshopRegistrations, workshops },
@@ -161,6 +170,28 @@ export async function GET(
     }
 
     if (resource === 'catalogue') {
+      const url = new URL(request.url);
+      const partsParam = url.searchParams.get('parts');
+      if (partsParam) {
+        const validParts: CataloguePart[] = [
+          'artworks',
+          'groups',
+          'themes',
+          'subtypes',
+          'custom_categories',
+          'sizes',
+        ];
+        const parts = partsParam
+          .split(',')
+          .map((s) => s.trim())
+          .filter((s): s is CataloguePart => validParts.includes(s as CataloguePart));
+        if (parts.length > 0) {
+          return NextResponse.json(
+            { catalogue: await getCatalogueParts(parts, true), partialCatalogue: true },
+            { headers: noStoreHeaders }
+          );
+        }
+      }
       return NextResponse.json(
         { catalogue: await getAllCatalogueData(true) },
         { headers: noStoreHeaders }
@@ -175,6 +206,21 @@ export async function GET(
     }
 
     if (resource === 'workshops') {
+      const url = new URL(request.url);
+      const partsParam = url.searchParams.get('parts');
+      if (partsParam) {
+        const validParts: WorkshopPart[] = ['events', 'cities', 'config'];
+        const parts = partsParam
+          .split(',')
+          .map((s) => s.trim())
+          .filter((s): s is WorkshopPart => validParts.includes(s as WorkshopPart));
+        if (parts.length > 0) {
+          return NextResponse.json(
+            { workshops: await getWorkshopsParts(parts, true), partialWorkshops: true },
+            { headers: noStoreHeaders }
+          );
+        }
+      }
       return NextResponse.json(
         { workshops: await getWorkshopsData(true) },
         { headers: noStoreHeaders }
@@ -189,15 +235,22 @@ export async function GET(
     }
 
     if (resource === 'settings') {
-      const [siteSettings, adminUsers] = await Promise.all([
+      const url = new URL(request.url);
+      const includeAdmins = url.searchParams.get('includeAdmins') === '1';
+      const [rawSettings, effectiveSettings, adminUsers] = await Promise.all([
+        getRawStoredSiteSettings(),
         getSiteSettings(),
-        listAdminUsers(),
+        includeAdmins ? listAdminUsers() : Promise.resolve(undefined),
       ]);
       return NextResponse.json(
         {
-          siteSettings,
-          useDefaultSettingsRule: getUseDefaultSettingsRule(),
-          adminUsers,
+          siteSettings: rawSettings,
+          effectiveSiteSettings: effectiveSettings,
+          useDefaultSettingsRule: effectiveSettings.useDefaultSettingsRule !== false,
+          useHardcodedAbout: effectiveSettings.useHardcodedAbout !== false,
+          useHardcodedReels: effectiveSettings.useHardcodedReels !== false,
+          useHardcodedJournalCopy: effectiveSettings.useHardcodedJournalCopy !== false,
+          ...(adminUsers ? { adminUsers } : {}),
         },
         { headers: noStoreHeaders }
       );
@@ -499,18 +552,38 @@ export async function POST(
     }
 
     if (resource === 'settings') {
-      const useDefaultRule =
-        typeof body.useDefaultSettingsRule === 'boolean'
-          ? body.useDefaultSettingsRule
-          : (body.data as SiteSettingsHome | undefined)?.useDefaultSettingsRule;
-      await saveSiteSettings(
-        (body.data || {}) as SiteSettingsHome,
-        useDefaultRule === true ? { resetToDefaultRule: true } : { resetToDefaultRule: false }
-      );
+      const mode = String(body.mode || '');
+      if (mode === 'toggles' && body.toggles && typeof body.toggles === 'object') {
+        await updateSiteSettingsToggles(body.toggles as Partial<SettingsToggleFlags>);
+      } else if (mode === 'section' && body.patch && typeof body.patch === 'object') {
+        await saveSiteSettingsSection(body.patch as Partial<SiteSettingsHome>);
+      } else {
+        const useDefaultRule =
+          typeof body.useDefaultSettingsRule === 'boolean'
+            ? body.useDefaultSettingsRule
+            : (body.data as SiteSettingsHome | undefined)?.useDefaultSettingsRule;
+        const preserveToggles = Boolean(body.preserveToggles);
+        await saveSiteSettings(
+          (body.data || {}) as SiteSettingsHome,
+          preserveToggles
+            ? { preserveToggles: true }
+            : useDefaultRule === true
+            ? { resetToDefaultRule: true }
+            : { resetToDefaultRule: false }
+        );
+      }
+      const [rawSettings, effectiveSettings] = await Promise.all([
+        getRawStoredSiteSettings(),
+        getSiteSettings(),
+      ]);
       return NextResponse.json({
         ok: true,
-        useDefaultSettingsRule: getUseDefaultSettingsRule(),
-        siteSettings: await getSiteSettings(),
+        useDefaultSettingsRule: effectiveSettings.useDefaultSettingsRule !== false,
+        useHardcodedAbout: effectiveSettings.useHardcodedAbout !== false,
+        useHardcodedReels: effectiveSettings.useHardcodedReels !== false,
+        useHardcodedJournalCopy: effectiveSettings.useHardcodedJournalCopy !== false,
+        siteSettings: rawSettings,
+        effectiveSiteSettings: effectiveSettings,
       });
     }
 
@@ -644,6 +717,11 @@ export async function DELETE(
 
     if (resource === 'journal') {
       await deleteJournalPost(id);
+      return NextResponse.json({ ok: true });
+    }
+
+    if (resource === 'contact-messages') {
+      await deleteContactMessage(id);
       return NextResponse.json({ ok: true });
     }
 

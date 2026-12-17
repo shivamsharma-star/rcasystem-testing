@@ -67,9 +67,10 @@ export default async function AboutPage() {
                 )}`}
                 target="_blank"
                 rel="noopener noreferrer"
+                aria-label={`WhatsApp (${contact.whatsappDisplay})`}
                 className="rca-btn-primary px-7 py-3.5 text-xs"
               >
-                Collaborate on WhatsApp ({contact.whatsappDisplay})
+                WhatsApp
               </a>
               <Link
                 href="/order-request?type=consultation"

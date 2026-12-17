@@ -31,6 +31,11 @@
       "static/chunks/main-app.js",
       "static/chunks/app/api/auth/sync-user/route.js"
     ],
+    "/api/admin/google-drive/route": [
+      "static/chunks/webpack.js",
+      "static/chunks/main-app.js",
+      "static/chunks/app/api/admin/google-drive/route.js"
+    ],
     "/admin/loading": [
       "static/chunks/webpack.js",
       "static/chunks/main-app.js",

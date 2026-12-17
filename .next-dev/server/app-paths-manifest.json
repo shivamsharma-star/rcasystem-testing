@@ -1,5 +1,6 @@
 {
   "/api/auth/sync-user/route": "app/api/auth/sync-user/route.js",
+  "/api/admin/google-drive/route": "app/api/admin/google-drive/route.js",
   "/api/admin/[resource]/route": "app/api/admin/[resource]/route.js",
   "/admin/page": "app/admin/page.js",
   "/page": "app/page.js"

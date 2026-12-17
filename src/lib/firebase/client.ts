@@ -104,28 +104,36 @@ export function getFirebaseDb(): Firestore | null {
 }
 
 export const googleProvider = new GoogleAuthProvider();
-googleProvider.addScope('https://www.googleapis.com/auth/drive.file');
 googleProvider.setCustomParameters({
+  prompt: 'select_account',
+});
+
+export const googleAdminDriveProvider = new GoogleAuthProvider();
+googleAdminDriveProvider.addScope('https://www.googleapis.com/auth/drive.file');
+googleAdminDriveProvider.setCustomParameters({
   prompt: 'select_account',
   include_granted_scopes: 'true',
 });
 
-export async function signInWithGoogle(): Promise<UserCredential> {
+export async function signInWithGoogle(includeDriveScope = false): Promise<UserCredential> {
   const auth = getFirebaseAuth();
   if (!auth) {
     throw new Error('Firebase Auth is not configured yet. Add NEXT_PUBLIC_FIREBASE_* keys to .env.local.');
   }
+  const provider = includeDriveScope ? googleAdminDriveProvider : googleProvider;
   try {
-    const result = await signInWithPopup(auth, googleProvider);
-    const oauthCred = GoogleAuthProvider.credentialFromResult(result);
-    if (oauthCred?.accessToken) {
-      setStoredGoogleDriveToken(oauthCred.accessToken);
+    const result = await signInWithPopup(auth, provider);
+    if (includeDriveScope) {
+      const oauthCred = GoogleAuthProvider.credentialFromResult(result);
+      if (oauthCred?.accessToken) {
+        setStoredGoogleDriveToken(oauthCred.accessToken);
+      }
     }
     return result;
   } catch (err: unknown) {
     const code = (err as { code?: string })?.code;
     if (code === 'auth/popup-blocked') {
-      await signInWithRedirect(auth, googleProvider);
+      await signInWithRedirect(auth, provider);
       throw err;
     }
     throw err;

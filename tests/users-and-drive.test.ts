@@ -8,14 +8,19 @@ import {
   createOrder,
   createWorkshopRegistration,
   deleteArtwork,
+  deleteContactMessage,
   getAdminDashboardSummary,
   getAllCatalogueData,
+  getCatalogueNavData,
+  getCatalogueParts,
   getJournalPosts,
   getOrderByRef,
+  getRawStoredSiteSettings,
   getSiteSettings,
   getUseDefaultSettingsRule,
   getUserProfile,
   getWorkshopsData,
+  getWorkshopsParts,
   listContactMessages,
   listEnquiries,
   listEnquiriesForUser,
@@ -25,11 +30,13 @@ import {
   saveGroup,
   saveJournalPost,
   saveSiteSettings,
+  saveSiteSettingsSection,
   saveSizes,
   saveTheme,
   saveWorkshopConfig,
   seedAllDataToFirestore,
   updateContactMessageStatus,
+  updateSiteSettingsToggles,
   updateUserAdminAccess,
   updateUserSelfProfile,
   updateWorkshopRegistrationStatus,
@@ -177,6 +184,9 @@ test('catalogue enquiries, workshop registrations, and contact messages stay cle
 
     assert.equal((await listWorkshopRegistrations())[0].status, 'confirmed');
     assert.equal((await listContactMessages())[0].status, 'replied');
+
+    await deleteContactMessage(cMsg.id);
+    assert.equal((await listContactMessages()).length, 0);
   } finally {
     if (fs.existsSync(LOCAL_STORE)) fs.unlinkSync(LOCAL_STORE);
   }
@@ -391,6 +401,110 @@ test('userId reference avoids storing duplicate name/email and hydrates dynamica
     assert.equal(summary.counts.workshopRegistrationsTotal, 1);
     assert.equal(summary.counts.contactMessagesTotal, 1);
     assert.equal(summary.orders.length, 1);
+  } finally {
+    if (fs.existsSync(LOCAL_STORE)) fs.unlinkSync(LOCAL_STORE);
+  }
+});
+
+test('independent About, Reels, and Journal toggles preserve Firestore data across ON/OFF switches', async () => {
+  if (fs.existsSync(LOCAL_STORE)) fs.unlinkSync(LOCAL_STORE);
+
+  try {
+    // 1. Save custom About, Reels, and Journal copy to Firestore/store
+    await saveSiteSettingsSection({
+      about: {
+        ...SEED_SITE_SETTINGS.about,
+        adminName: 'Custom Artist Name',
+        adminTitle: 'Custom Studio Lead',
+      },
+      reelsTitle: 'Custom Studio Reels Title',
+      reels: [
+        {
+          id: 'custom-reel-1',
+          title: 'Custom Reel 1',
+          caption: 'Custom caption',
+          reelUrl: 'https://www.instagram.com/reel/CUSTOM123/',
+          thumbnailUrl: '/images/gallery-lotus.svg',
+          order: 1,
+          active: true,
+        },
+      ],
+      journalTitle: 'Custom Journal Heading',
+      journalPageTitle: 'Custom Journal Page Title',
+    });
+
+    // Initially all toggles default to ON (hardcoded), yet raw stored Firestore values are preserved
+    let effective = await getSiteSettings();
+    let rawStored = await getRawStoredSiteSettings();
+    assert.equal(effective.about.adminName, SEED_SITE_SETTINGS.about.adminName);
+    assert.equal(effective.reelsTitle, SEED_SITE_SETTINGS.reelsTitle);
+    assert.equal(effective.journalTitle, SEED_SITE_SETTINGS.journalTitle);
+    assert.equal(rawStored.about.adminName, 'Custom Artist Name');
+    assert.equal(rawStored.reelsTitle, 'Custom Studio Reels Title');
+    assert.equal(rawStored.journalTitle, 'Custom Journal Heading');
+
+    // 2. Turn About to Firebase (OFF) while Reels & Journal Copy remain Hardcoded (ON)
+    await updateSiteSettingsToggles({ useHardcodedAbout: false });
+    effective = await getSiteSettings();
+    assert.equal(effective.about.adminName, 'Custom Artist Name');
+    assert.equal(effective.reelsTitle, SEED_SITE_SETTINGS.reelsTitle);
+    assert.equal(effective.journalTitle, SEED_SITE_SETTINGS.journalTitle);
+
+    // 3. Turn Reels to Firebase (OFF) & Journal Copy to Firebase (OFF)
+    await updateSiteSettingsToggles({
+      useHardcodedReels: false,
+      useHardcodedJournalCopy: false,
+    });
+    effective = await getSiteSettings();
+    assert.equal(effective.reelsTitle, 'Custom Studio Reels Title');
+    assert.equal(effective.reels[0].id, 'custom-reel-1');
+    assert.equal(effective.journalTitle, 'Custom Journal Heading');
+    assert.equal(effective.journalPageTitle, 'Custom Journal Page Title');
+
+    // 4. Toggle everything back ON (Hardcoded), then back OFF (Firebase): saved data MUST NOT be overwritten
+    await updateSiteSettingsToggles({
+      useDefaultSettingsRule: true,
+      useHardcodedAbout: true,
+      useHardcodedReels: true,
+      useHardcodedJournalCopy: true,
+    });
+    effective = await getSiteSettings();
+    assert.equal(effective.about.adminName, SEED_SITE_SETTINGS.about.adminName);
+    assert.equal(effective.reelsTitle, SEED_SITE_SETTINGS.reelsTitle);
+    assert.equal(effective.journalTitle, SEED_SITE_SETTINGS.journalTitle);
+
+    await updateSiteSettingsToggles({
+      useHardcodedAbout: false,
+      useHardcodedReels: false,
+      useHardcodedJournalCopy: false,
+    });
+    effective = await getSiteSettings();
+    assert.equal(effective.about.adminName, 'Custom Artist Name');
+    assert.equal(effective.reelsTitle, 'Custom Studio Reels Title');
+    assert.equal(effective.reels[0].id, 'custom-reel-1');
+    assert.equal(effective.journalTitle, 'Custom Journal Heading');
+  } finally {
+    if (fs.existsSync(LOCAL_STORE)) fs.unlinkSync(LOCAL_STORE);
+  }
+});
+
+test('partial catalogue, nav, and workshops loaders return only requested parts', async () => {
+  if (fs.existsSync(LOCAL_STORE)) fs.unlinkSync(LOCAL_STORE);
+
+  try {
+    const nav = await getCatalogueNavData();
+    assert.ok(nav.groups.length > 0);
+    assert.ok(nav.themes.length > 0);
+
+    const onlyThemes = await getCatalogueParts(['themes'], true);
+    assert.ok(Array.isArray(onlyThemes.themes) && onlyThemes.themes.length > 0);
+    assert.equal(onlyThemes.artworks, undefined);
+    assert.equal(onlyThemes.sizes, undefined);
+
+    const onlyCities = await getWorkshopsParts(['cities'], true);
+    assert.ok(Array.isArray(onlyCities.cities) && onlyCities.cities.length > 0);
+    assert.equal(onlyCities.events, undefined);
+    assert.equal(onlyCities.config, undefined);
   } finally {
     if (fs.existsSync(LOCAL_STORE)) fs.unlinkSync(LOCAL_STORE);
   }

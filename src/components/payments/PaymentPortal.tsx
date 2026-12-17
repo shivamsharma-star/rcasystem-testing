@@ -727,7 +727,7 @@ export function PaymentPortal({
                 rel="noopener noreferrer"
                 className="text-xs font-ui uppercase tracking-[0.14em] underline text-[var(--rca-ink-secondary)]"
               >
-                Need help? Message RCA on WhatsApp
+                WhatsApp
               </a>
             </div>
           </div>

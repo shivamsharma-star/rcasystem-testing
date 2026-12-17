@@ -363,6 +363,9 @@ export interface VisualizerMediumItem {
 
 export interface SiteSettingsHome {
   useDefaultSettingsRule?: boolean;
+  useHardcodedAbout?: boolean;
+  useHardcodedReels?: boolean;
+  useHardcodedJournalCopy?: boolean;
   brandName: string;
   brandTagline: string;
   brandLogoUrl?: string | null;
@@ -397,6 +400,9 @@ export interface SiteSettingsHome {
   processStages: AtelierProcessStage[];
   journalEyebrow: string;
   journalTitle: string;
+  journalPageEyebrow?: string;
+  journalPageTitle?: string;
+  journalPageSubtitle?: string;
   reelsEyebrow: string;
   reelsTitle: string;
   brandLogosTitle: string;
