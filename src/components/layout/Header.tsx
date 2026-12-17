@@ -7,6 +7,7 @@ import { ChevronDown, Menu, X } from 'lucide-react';
 import type { GroupRecord, SiteSettingsHome, ThemeRecord } from '@/types/rca';
 import { GoogleSignInButton } from '@/components/auth/GoogleSignInButton';
 import { ThemeToggleButton } from './ThemeProvider';
+import { resolveMediaUrl } from '@/lib/mediaUrl';
 
 interface HeaderProps {
   groups: GroupRecord[];
@@ -66,7 +67,7 @@ export function Header({ groups, themes, settings }: HeaderProps) {
         <Link href="/" className="group flex items-center gap-2.5 sm:gap-3 min-w-0 flex-1 lg:flex-initial lg:shrink-0">
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img
-            src={settings.brandLogoUrl || '/images/rca-logo-crest.svg'}
+            src={resolveMediaUrl(settings.brandLogoUrl) || '/images/rca-logo-crest.svg'}
             alt={`${settings.brandName} crest`}
             className="h-9 w-9 sm:h-10 sm:w-10 object-cover rounded-sm border border-[var(--rca-gold)]/50 shadow-xs shrink-0"
           />

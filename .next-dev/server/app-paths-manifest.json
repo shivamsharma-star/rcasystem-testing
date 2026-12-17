@@ -1,9 +1,6 @@
 {
   "/api/auth/sync-user/route": "app/api/auth/sync-user/route.js",
   "/api/admin/[resource]/route": "app/api/admin/[resource]/route.js",
-  "/api/instagram/resolve/route": "app/api/instagram/resolve/route.js",
-  "/api/admin/google-drive/route": "app/api/admin/google-drive/route.js",
   "/admin/page": "app/admin/page.js",
-  "/collections/[groupSlug]/page": "app/collections/[groupSlug]/page.js",
   "/page": "app/page.js"
 }

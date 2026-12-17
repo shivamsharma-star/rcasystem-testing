@@ -4,6 +4,7 @@ import React from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import type { SiteSettingsHome } from '@/types/rca';
+import { resolveMediaUrl } from '@/lib/mediaUrl';
 
 export function Footer({ settings }: { settings: SiteSettingsHome }) {
   const pathname = usePathname();
@@ -18,7 +19,7 @@ export function Footer({ settings }: { settings: SiteSettingsHome }) {
           <div className="flex items-center gap-3.5">
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
-              src={settings.brandLogoUrl || '/images/rca-logo-crest.svg'}
+              src={resolveMediaUrl(settings.brandLogoUrl) || '/images/rca-logo-crest.svg'}
               alt={`${settings.brandName} crest`}
               className="h-11 w-11 object-cover rounded-sm border border-[#DFC072]/60 shadow-sm"
             />

@@ -26,21 +26,6 @@
       "static/chunks/main-app.js",
       "static/chunks/app/page.js"
     ],
-    "/api/media/drive/[fileId]/route": [
-      "static/chunks/webpack.js",
-      "static/chunks/main-app.js",
-      "static/chunks/app/api/media/drive/[fileId]/route.js"
-    ],
-    "/collections/[groupSlug]/loading": [
-      "static/chunks/webpack.js",
-      "static/chunks/main-app.js",
-      "static/chunks/app/collections/[groupSlug]/loading.js"
-    ],
-    "/collections/[groupSlug]/page": [
-      "static/chunks/webpack.js",
-      "static/chunks/main-app.js",
-      "static/chunks/app/collections/[groupSlug]/page.js"
-    ],
     "/api/auth/sync-user/route": [
       "static/chunks/webpack.js",
       "static/chunks/main-app.js",
@@ -60,16 +45,6 @@
       "static/chunks/webpack.js",
       "static/chunks/main-app.js",
       "static/chunks/app/api/admin/[resource]/route.js"
-    ],
-    "/api/instagram/resolve/route": [
-      "static/chunks/webpack.js",
-      "static/chunks/main-app.js",
-      "static/chunks/app/api/instagram/resolve/route.js"
-    ],
-    "/api/admin/google-drive/route": [
-      "static/chunks/webpack.js",
-      "static/chunks/main-app.js",
-      "static/chunks/app/api/admin/google-drive/route.js"
     ]
   }
 }

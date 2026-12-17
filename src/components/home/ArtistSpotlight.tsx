@@ -11,7 +11,7 @@ export function ArtistSpotlight({ settings }: { settings: SiteSettingsHome }) {
   const adminFirstName = adminName.split(/\s+/)[0] || 'Richa';
   const adminTitle = about.adminTitle?.trim() || 'Founder & Visual Artist';
   const adminEyebrow = about.adminSectionEyebrow?.trim() || 'The Artist & Studio';
-  const adminPhotoUrl = about.adminPhotoUrl?.trim() || '/images/gallery-bespoke.svg';
+  const adminPhotoUrl = about.adminPhotoUrl?.trim() || '/api/media/drive/19spTCTiJO7V8yz7qv59dLPCW5S8sdJ_f';
   const leadParagraph =
     about.bioParagraphs?.[0] ||
     'Creating tactile resin, mixed-media, and luminous spatial artworks designed to harmonize with contemporary living spaces.';

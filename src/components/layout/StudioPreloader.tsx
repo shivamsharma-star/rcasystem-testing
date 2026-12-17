@@ -2,6 +2,7 @@
 
 import React, { useEffect, useRef, useState } from 'react';
 import { usePathname } from 'next/navigation';
+import { resolveMediaUrl } from '@/lib/mediaUrl';
 
 interface StudioPreloaderProps {
   brandName: string;
@@ -130,7 +131,7 @@ export function StudioPreloader({
           </svg>
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img
-            src={brandLogoUrl || '/images/rca-logo-crest.svg'}
+            src={resolveMediaUrl(brandLogoUrl) || '/images/rca-logo-crest.svg'}
             alt={brandName}
             className="h-16 w-16 rounded-full object-cover border border-[#DFC072]/60 shadow-xl"
           />
