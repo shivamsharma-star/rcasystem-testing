@@ -460,3 +460,17 @@ export async function updateEnquiryDirectToFirestore(
   if (!db) return;
   await setDoc(doc(db, 'enquiries', id), patch, { merge: true });
 }
+
+export async function deleteOrderDirectToFirestore(orderId: string): Promise<void> {
+  const db = getFirebaseDb();
+  if (!db) return;
+  try {
+    const paymentsSnap = await getDocs(collection(db, 'orders', orderId, 'payments'));
+    await Promise.all(
+      paymentsSnap.docs.map((p) => deleteDoc(doc(db, 'orders', orderId, 'payments', p.id)))
+    );
+  } catch {
+    // Proceed to delete parent order doc even if payments subcollection is empty/inaccessible
+  }
+  await deleteDoc(doc(db, 'orders', orderId));
+}

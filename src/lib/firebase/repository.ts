@@ -1567,6 +1567,26 @@ export async function deleteContactMessage(id: string): Promise<void> {
   await db.collection('contactMessages').doc(id).delete();
 }
 
+export async function deleteEnquiry(id: string): Promise<boolean> {
+  invalidateDashboardSummaryCache();
+  const db = getAdminDb();
+  if (!db) {
+    const store = readLocalStore();
+    const prevLen = store.enquiries.length;
+    store.enquiries = store.enquiries.filter((e) => e.id !== id);
+    if (store.enquiries.length !== prevLen) {
+      writeLocalStore(store);
+      return true;
+    }
+    return false;
+  }
+  const ref = db.collection('enquiries').doc(id);
+  const snap = await ref.get();
+  if (!snap.exists) return false;
+  await ref.delete();
+  return true;
+}
+
 export async function updateEnquiryStatus(
   id: string,
   status: EnquiryRecord['status'],
@@ -2054,6 +2074,48 @@ export async function updateOrderDetails(
     `Status=${updated.status}, Total=₹${updated.totalInr}`
   );
   return updated;
+}
+
+export async function deleteOrder(orderId: string): Promise<boolean> {
+  invalidateDashboardSummaryCache();
+  const db = getAdminDb();
+  if (!db) {
+    const store = readLocalStore();
+    const prevLen = store.orders.length;
+    store.orders = store.orders.filter((o) => o.id !== orderId);
+    store.payments = store.payments.filter((p) => p.orderId !== orderId);
+    store.audit = store.audit.filter((a) => a.orderId !== orderId);
+    if (store.orders.length !== prevLen) {
+      writeLocalStore(store);
+      return true;
+    }
+    return false;
+  }
+
+  const orderRef = db.collection('orders').doc(orderId);
+  const snap = await orderRef.get();
+  if (!snap.exists) return false;
+
+  const [paymentsSnap, auditSnap] = await Promise.all([
+    orderRef.collection('payments').get(),
+    orderRef.collection('audit').get(),
+  ]);
+
+  const deleteRefs = [
+    ...paymentsSnap.docs.map((d) => d.ref),
+    ...auditSnap.docs.map((d) => d.ref),
+    orderRef,
+  ];
+
+  // Firestore batches support up to 500 operations each
+  for (let i = 0; i < deleteRefs.length; i += 450) {
+    const batch = db.batch();
+    for (const ref of deleteRefs.slice(i, i + 450)) {
+      batch.delete(ref);
+    }
+    await batch.commit();
+  }
+  return true;
 }
 
 export async function createPaymentRecord(

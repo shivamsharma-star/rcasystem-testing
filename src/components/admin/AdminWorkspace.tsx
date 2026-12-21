@@ -61,6 +61,7 @@ import {
 } from './AdminUsersOutreachSection';
 import {
   deleteDocDirectToFirestore,
+  deleteOrderDirectToFirestore,
   fetchDocDirectFromFirestore,
   listAllContactMessagesFromFirestore,
   listAllEnquiriesFromFirestore,
@@ -362,6 +363,15 @@ export function AdminWorkspace() {
   const [orderQuery, setOrderQuery] = useState('');
   const [orderStatusFilter, setOrderStatusFilter] = useState<string>('active');
   const [verifyNotesMap, setVerifyNotesMap] = useState<Record<string, string>>({});
+  const [deleteTarget, setDeleteTarget] = useState<
+    | { kind: 'enquiry'; record: EnquiryRecord }
+    | { kind: 'order'; record: OrderWithExtras }
+    | null
+  >(null);
+  const [deleteStep, setDeleteStep] = useState<1 | 2>(1);
+  const [deleteAckChecked, setDeleteAckChecked] = useState(false);
+  const [deleteRefInput, setDeleteRefInput] = useState('');
+  const [deletingRecord, setDeletingRecord] = useState(false);
   const [autoSyncingRazorpay, setAutoSyncingRazorpay] = useState(false);
   const [payOrderTarget, setPayOrderTarget] = useState<OrderWithExtras | null>(null);
   const [payMethod, setPayMethod] = useState<PaymentMethod>('both');
@@ -907,6 +917,10 @@ export function AdminWorkspace() {
         await deleteDocDirectToFirestore('journal', targetId);
       } else if (resource === 'contact-messages' && targetId) {
         await deleteDocDirectToFirestore('contactMessages', targetId);
+      } else if (resource === 'enquiries' && targetId) {
+        await deleteDocDirectToFirestore('enquiries', targetId);
+      } else if (resource === 'orders' && targetId) {
+        await deleteOrderDirectToFirestore(targetId);
       }
     }
 
@@ -1262,7 +1276,10 @@ export function AdminWorkspace() {
   if (!isAuthorizedStaff) {
     const loginBrandLogo = resolveBrandLogo(data?.siteSettings.brandLogoUrl);
     return (
-      <div className="py-20 bg-[var(--rca-canvas-warm)] text-[var(--rca-ink)] min-h-screen flex items-center">
+      <div
+        translate="no"
+        className="notranslate py-20 bg-[var(--rca-canvas-warm)] text-[var(--rca-ink)] min-h-screen flex items-center"
+      >
         <div className="rca-container max-w-lg rounded-2xl border border-[var(--rca-border-strong)] bg-[var(--rca-card)] p-8 sm:p-10 space-y-6 shadow-2xl">
           <div className="flex items-start justify-between gap-4">
             <div className="space-y-3">
@@ -1801,8 +1818,71 @@ export function AdminWorkspace() {
         }subject=${encodeURIComponent(emailSubject)}&body=${encodeURIComponent(emailBody)}`
       : null;
 
+  const canHardDelete = data?.actor.role === 'owner';
+
+  const openDeleteModal = (
+    target: { kind: 'enquiry'; record: EnquiryRecord } | { kind: 'order'; record: OrderWithExtras }
+  ) => {
+    setDeleteTarget(target);
+    setDeleteStep(1);
+    setDeleteAckChecked(false);
+    setDeleteRefInput('');
+  };
+
+  const closeDeleteModal = () => {
+    if (deletingRecord) return;
+    setDeleteTarget(null);
+    setDeleteStep(1);
+    setDeleteAckChecked(false);
+    setDeleteRefInput('');
+  };
+
+  const handleConfirmDeleteRecord = async () => {
+    if (!deleteTarget) return;
+    setDeletingRecord(true);
+    try {
+      if (deleteTarget.kind === 'enquiry') {
+        const id = deleteTarget.record.id;
+        await postAdmin('enquiries', { id }, 'DELETE');
+        setData((prev) =>
+          prev
+            ? {
+                ...prev,
+                enquiries: prev.enquiries.filter((e) => e.id !== id),
+              }
+            : prev
+        );
+        notify(`Enquiry for ${deleteTarget.record.customerName} permanently deleted.`);
+      } else {
+        const id = deleteTarget.record.id;
+        const ref = deleteTarget.record.orderRef;
+        await postAdmin('orders', { id }, 'DELETE');
+        setData((prev) =>
+          prev
+            ? {
+                ...prev,
+                orders: prev.orders.filter((o) => o.id !== id),
+              }
+            : prev
+        );
+        notify(`Order ${ref} permanently deleted.`);
+      }
+      setDeleteTarget(null);
+      setDeleteStep(1);
+      setDeleteAckChecked(false);
+      setDeleteRefInput('');
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Unable to delete record');
+    } finally {
+      setDeletingRecord(false);
+    }
+  };
+
   return (
-    <div className="min-h-screen bg-[var(--rca-admin-bg)] flex flex-col lg:flex-row relative">
+    <div
+      translate="no"
+      className="notranslate min-h-screen bg-[var(--rca-admin-bg)] flex flex-col lg:flex-row relative"
+    >
       {sidebarOpen && (
         <div
           aria-hidden="true"
@@ -2451,6 +2531,18 @@ export function AdminWorkspace() {
                               <option value="converted_to_order">Confirmed → Order</option>
                               <option value="archived">Archived</option>
                             </select>
+                            {canHardDelete && (
+                              <button
+                                type="button"
+                                onClick={() => openDeleteModal({ kind: 'enquiry', record: enq })}
+                                title="Delete enquiry permanently (Admin only)"
+                                aria-label={`Delete enquiry from ${enq.customerName}`}
+                                className="inline-flex items-center gap-1 border border-red-500/40 bg-red-500/8 px-3 py-2 font-ui text-[10px] uppercase tracking-[0.12em] text-[var(--rca-danger)] hover:bg-red-500 hover:text-white transition-colors"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                                <span>Delete</span>
+                              </button>
+                            )}
                           </div>
                         </div>
                       );
@@ -3172,6 +3264,18 @@ export function AdminWorkspace() {
                             >
                               Generate Link / QR
                             </button>
+                            {canHardDelete && (
+                              <button
+                                type="button"
+                                onClick={() => openDeleteModal({ kind: 'order', record: order })}
+                                title="Delete order permanently (Admin only)"
+                                aria-label={`Delete order ${order.orderRef}`}
+                                className="inline-flex items-center gap-1 border border-red-500/40 bg-red-500/8 px-3 py-2 font-ui text-[10px] uppercase tracking-[0.12em] text-[var(--rca-danger)] hover:bg-red-500 hover:text-white transition-colors"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                                <span>Delete</span>
+                              </button>
+                            )}
                           </div>
                         </div>
 
@@ -6073,6 +6177,202 @@ export function AdminWorkspace() {
             }
           }}
         />
+      )}
+
+      {/* Admin-Only Permanent Delete Confirmation + Final Re-Alert Modal */}
+      {deleteTarget && (
+        <div
+          role="alertdialog"
+          aria-modal="true"
+          aria-labelledby="rca-delete-modal-title"
+          className="fixed inset-0 z-[90] flex items-center justify-center bg-black/70 p-4 backdrop-blur-xs"
+          onClick={closeDeleteModal}
+        >
+          <div
+            className="w-full max-w-lg rounded-2xl border border-red-500/50 bg-[var(--rca-card)] p-6 sm:p-7 shadow-2xl space-y-5"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="space-y-1">
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-red-500/40 bg-red-500/10 px-2.5 py-0.5 font-ui text-[10px] uppercase tracking-[0.16em] text-[var(--rca-danger)] font-semibold">
+                  <AlertTriangle className="h-3.5 w-3.5" />
+                  {deleteStep === 1 ? 'Admin Only · Delete Warning' : 'Final Re-Alert · Permanent Delete'}
+                </span>
+                <h2
+                  id="rca-delete-modal-title"
+                  className="font-display text-2xl sm:text-3xl text-[var(--rca-ink)]"
+                >
+                  {deleteTarget.kind === 'enquiry'
+                    ? 'Delete Catalogue Enquiry?'
+                    : `Delete Order ${deleteTarget.record.orderRef}?`}
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={closeDeleteModal}
+                disabled={deletingRecord}
+                aria-label="Close delete dialog"
+                className="p-1.5 text-[var(--rca-ink-muted)] hover:text-[var(--rca-ink)]"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            {deleteTarget.kind === 'enquiry' ? (
+              <div className="rounded-xl border border-[var(--rca-border)] bg-[var(--rca-canvas-warm)] p-4 text-xs space-y-1.5">
+                <p>
+                  <strong>Customer:</strong> {deleteTarget.record.customerName}
+                </p>
+                <p>
+                  <strong>Contact:</strong> {deleteTarget.record.whatsappNumber}
+                  {deleteTarget.record.email ? ` · ${deleteTarget.record.email}` : ''}
+                </p>
+                <p>
+                  <strong>Status:</strong> {deleteTarget.record.status.replace(/_/g, ' ')}
+                </p>
+                {deleteTarget.record.items.length > 0 && (
+                  <p>
+                    <strong>Items:</strong>{' '}
+                    {deleteTarget.record.items
+                      .map((i) => `${i.artworkName} (${i.sizeInches}) ×${i.quantity}`)
+                      .join(', ')}
+                  </p>
+                )}
+                {deleteTarget.record.linkedOrderRef && (
+                  <p className="pt-1 font-medium text-amber-700">
+                    Note: Linked order {deleteTarget.record.linkedOrderRef} will remain untouched
+                    unless deleted separately.
+                  </p>
+                )}
+              </div>
+            ) : (
+              <div className="rounded-xl border border-[var(--rca-border)] bg-[var(--rca-canvas-warm)] p-4 text-xs space-y-1.5">
+                <p>
+                  <strong>Order Ref:</strong> {deleteTarget.record.orderRef}
+                </p>
+                <p>
+                  <strong>Customer:</strong> {deleteTarget.record.customerName} ·{' '}
+                  {deleteTarget.record.whatsappNumber}
+                </p>
+                <p>
+                  <strong>Total / Paid / Due:</strong> ₹
+                  {deleteTarget.record.totalInr.toLocaleString('en-IN')} / ₹
+                  {deleteTarget.record.paidAmountInr.toLocaleString('en-IN')} / ₹
+                  {deleteTarget.record.outstandingInr.toLocaleString('en-IN')}
+                </p>
+                <p>
+                  <strong>Payments Recorded:</strong> {deleteTarget.record.payments.length} (will
+                  also be removed with audit history)
+                </p>
+                {deleteTarget.record.paidAmountInr > 0 && (
+                  <p className="pt-1 font-semibold text-[var(--rca-danger)]">
+                    Caution: This order shows ₹
+                    {deleteTarget.record.paidAmountInr.toLocaleString('en-IN')} already paid.
+                    Make sure you have exported/saved your records first.
+                  </p>
+                )}
+              </div>
+            )}
+
+            {deleteStep === 1 ? (
+              <div className="space-y-4">
+                <label className="flex items-start gap-2.5 text-xs text-[var(--rca-ink-secondary)] cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={deleteAckChecked}
+                    onChange={(e) => setDeleteAckChecked(e.target.checked)}
+                    className="mt-0.5 h-4 w-4 accent-red-600"
+                  />
+                  <span>
+                    I understand this {deleteTarget.kind} will be permanently deleted from the
+                    database and cannot be recovered.
+                  </span>
+                </label>
+
+                {deleteTarget.kind === 'order' && (
+                  <div className="space-y-1">
+                    <label
+                      htmlFor="rca-delete-order-ref"
+                      className="block font-ui text-[10px] uppercase tracking-[0.14em] text-[var(--rca-ink-muted)]"
+                    >
+                      Type <strong>{deleteTarget.record.orderRef}</strong> to confirm
+                    </label>
+                    <input
+                      id="rca-delete-order-ref"
+                      value={deleteRefInput}
+                      onChange={(e) => setDeleteRefInput(e.target.value)}
+                      placeholder={deleteTarget.record.orderRef}
+                      className="w-full border border-[var(--rca-border-strong)] px-3 py-2 text-xs"
+                    />
+                  </div>
+                )}
+
+                <div className="flex flex-wrap justify-end gap-2.5 pt-2">
+                  <button
+                    type="button"
+                    onClick={closeDeleteModal}
+                    className="rca-btn-secondary px-5 py-2.5 text-xs"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    disabled={
+                      !deleteAckChecked ||
+                      (deleteTarget.kind === 'order' &&
+                        deleteRefInput.trim().toUpperCase() !==
+                          deleteTarget.record.orderRef.toUpperCase())
+                    }
+                    onClick={() => setDeleteStep(2)}
+                    className="inline-flex items-center gap-1.5 border border-red-600 bg-red-600 px-5 py-2.5 font-ui text-xs uppercase tracking-[0.14em] text-white disabled:opacity-40 disabled:cursor-not-allowed hover:bg-red-700 transition-colors"
+                  >
+                    <AlertTriangle className="h-3.5 w-3.5" />
+                    <span>Continue to Final Alert</span>
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="space-y-4">
+                <div className="rounded-xl border border-red-600/60 bg-red-500/12 p-4 text-xs text-[var(--rca-danger)] space-y-1">
+                  <p className="font-semibold uppercase tracking-[0.1em]">
+                    Are you 100% sure? This is your final warning.
+                  </p>
+                  <p>
+                    Clicking &ldquo;Yes, Permanently Delete&rdquo; will immediately erase{' '}
+                    <strong>
+                      {deleteTarget.kind === 'order'
+                        ? deleteTarget.record.orderRef
+                        : `${deleteTarget.record.customerName}'s enquiry`}
+                    </strong>{' '}
+                    and cannot be undone.
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap justify-end gap-2.5 pt-1">
+                  <button
+                    type="button"
+                    disabled={deletingRecord}
+                    onClick={() => setDeleteStep(1)}
+                    className="rca-btn-secondary px-5 py-2.5 text-xs"
+                  >
+                    Go Back
+                  </button>
+                  <button
+                    type="button"
+                    disabled={deletingRecord}
+                    onClick={handleConfirmDeleteRecord}
+                    className="inline-flex items-center gap-1.5 border border-red-700 bg-red-700 px-5 py-2.5 font-ui text-xs uppercase tracking-[0.14em] text-white disabled:opacity-50 hover:bg-red-800 transition-colors"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    <span>
+                      {deletingRecord ? 'Deleting...' : 'Yes, Permanently Delete'}
+                    </span>
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
       )}
 
       {/* Mobile Bottom-Right Admin Menu Button */}

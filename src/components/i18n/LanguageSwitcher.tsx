@@ -6,7 +6,7 @@ import { SUPPORTED_LANGUAGES } from '@/lib/i18n/translations';
 import { useLanguage } from './LanguageProvider';
 
 export function LanguageSwitcher({ compact = false }: { compact?: boolean }) {
-  const { lang, setLang, t } = useLanguage();
+  const { lang, setLang, t, isTranslating } = useLanguage();
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement | null>(null);
 
@@ -28,7 +28,7 @@ export function LanguageSwitcher({ compact = false }: { compact?: boolean }) {
   const active = SUPPORTED_LANGUAGES.find((l) => l.code === lang) || SUPPORTED_LANGUAGES[0];
 
   return (
-    <div ref={ref} className="relative">
+    <div ref={ref} className="relative notranslate" translate="no">
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
@@ -39,7 +39,12 @@ export function LanguageSwitcher({ compact = false }: { compact?: boolean }) {
           compact ? 'h-8 px-2 text-[10px]' : 'min-h-[38px] px-3 text-xs'
         }`}
       >
-        <Globe className="h-3.5 w-3.5 text-[var(--rca-gold-text)] shrink-0" aria-hidden="true" />
+        <Globe
+          className={`h-3.5 w-3.5 text-[var(--rca-gold-text)] shrink-0 ${
+            isTranslating ? 'animate-spin' : ''
+          }`}
+          aria-hidden="true"
+        />
         <span className="font-ui font-medium">{active.shortLabel}</span>
         <ChevronDown className="h-3 w-3 text-[var(--rca-ink-muted)]" aria-hidden="true" />
       </button>

@@ -16,8 +16,10 @@ import {
   deleteCity,
   deleteContactMessage,
   deleteCustomCategory,
+  deleteEnquiry,
   deleteGroup,
   deleteJournalPost,
+  deleteOrder,
   deleteSubtype,
   deleteTheme,
   deleteWorkshopEvent,
@@ -722,6 +724,28 @@ export async function DELETE(
 
     if (resource === 'contact-messages') {
       await deleteContactMessage(id);
+      return NextResponse.json({ ok: true });
+    }
+
+    if (resource === 'enquiries') {
+      if (actor.role !== 'owner') {
+        return NextResponse.json(
+          { error: 'Only full admins can delete enquiries.' },
+          { status: 403 }
+        );
+      }
+      await deleteEnquiry(id);
+      return NextResponse.json({ ok: true });
+    }
+
+    if (resource === 'orders') {
+      if (actor.role !== 'owner') {
+        return NextResponse.json(
+          { error: 'Only full admins can delete orders.' },
+          { status: 403 }
+        );
+      }
+      await deleteOrder(id);
       return NextResponse.json({ ok: true });
     }
 
