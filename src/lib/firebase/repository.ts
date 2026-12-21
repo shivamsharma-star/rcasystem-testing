@@ -184,6 +184,8 @@ export interface SettingsToggleFlags {
   useHardcodedAbout: boolean;
   useHardcodedReels: boolean;
   useHardcodedJournalCopy: boolean;
+  useHardcodedHero: boolean;
+  useHardcodedVisualizer: boolean;
 }
 
 interface RcaRepoCache {
@@ -823,11 +825,23 @@ function resolveToggleFlags(
       ? stored.useHardcodedJournalCopy
       : true);
 
+  const useHardcodedHero =
+    overrides?.useHardcodedHero ??
+    (typeof stored?.useHardcodedHero === 'boolean' ? stored.useHardcodedHero : true);
+
+  const useHardcodedVisualizer =
+    overrides?.useHardcodedVisualizer ??
+    (typeof stored?.useHardcodedVisualizer === 'boolean'
+      ? stored.useHardcodedVisualizer
+      : true);
+
   return {
     useDefaultSettingsRule,
     useHardcodedAbout,
     useHardcodedReels,
     useHardcodedJournalCopy,
+    useHardcodedHero,
+    useHardcodedVisualizer,
   };
 }
 
@@ -894,6 +908,66 @@ export function resolveEffectiveSiteSettings(
     base.journalPreviewIds = Array.isArray(stored?.journalPreviewIds)
       ? stored.journalPreviewIds
       : [...SEED_SITE_SETTINGS.journalPreviewIds];
+  }
+
+  // Hero video & copy toggle (independent of global Default Rule)
+  if (flags.useHardcodedHero) {
+    base.heroEyebrow = SEED_SITE_SETTINGS.heroEyebrow;
+    base.heroHeadline = SEED_SITE_SETTINGS.heroHeadline;
+    base.heroSubheadline = SEED_SITE_SETTINGS.heroSubheadline;
+    base.heroCtaLabel = SEED_SITE_SETTINGS.heroCtaLabel;
+    base.heroCtaHref = SEED_SITE_SETTINGS.heroCtaHref;
+    base.heroSecondaryCtaLabel = SEED_SITE_SETTINGS.heroSecondaryCtaLabel;
+    base.heroSecondaryCtaHref = SEED_SITE_SETTINGS.heroSecondaryCtaHref;
+    base.heroHighlights = [...SEED_SITE_SETTINGS.heroHighlights];
+    base.heroImage = SEED_SITE_SETTINGS.heroImage;
+    base.heroVideoUrl = SEED_SITE_SETTINGS.heroVideoUrl;
+    base.heroVideoPoster = SEED_SITE_SETTINGS.heroVideoPoster;
+    base.heroAtelierLabel = SEED_SITE_SETTINGS.heroAtelierLabel;
+    base.heroAtelierLinkText = SEED_SITE_SETTINGS.heroAtelierLinkText;
+    base.heroAtelierLinkHref = SEED_SITE_SETTINGS.heroAtelierLinkHref;
+  } else {
+    base.heroEyebrow = stored?.heroEyebrow ?? SEED_SITE_SETTINGS.heroEyebrow;
+    base.heroHeadline = stored?.heroHeadline ?? SEED_SITE_SETTINGS.heroHeadline;
+    base.heroSubheadline = stored?.heroSubheadline ?? SEED_SITE_SETTINGS.heroSubheadline;
+    base.heroCtaLabel = stored?.heroCtaLabel ?? SEED_SITE_SETTINGS.heroCtaLabel;
+    base.heroCtaHref = stored?.heroCtaHref ?? SEED_SITE_SETTINGS.heroCtaHref;
+    base.heroSecondaryCtaLabel =
+      stored?.heroSecondaryCtaLabel ?? SEED_SITE_SETTINGS.heroSecondaryCtaLabel;
+    base.heroSecondaryCtaHref =
+      stored?.heroSecondaryCtaHref ?? SEED_SITE_SETTINGS.heroSecondaryCtaHref;
+    base.heroHighlights = Array.isArray(stored?.heroHighlights)
+      ? stored.heroHighlights
+      : [...SEED_SITE_SETTINGS.heroHighlights];
+    base.heroImage = stored?.heroImage ?? SEED_SITE_SETTINGS.heroImage;
+    base.heroVideoUrl =
+      stored?.heroVideoUrl !== undefined ? stored.heroVideoUrl : SEED_SITE_SETTINGS.heroVideoUrl;
+    base.heroVideoPoster =
+      stored?.heroVideoPoster !== undefined
+        ? stored.heroVideoPoster
+        : SEED_SITE_SETTINGS.heroVideoPoster;
+    base.heroAtelierLabel = stored?.heroAtelierLabel ?? SEED_SITE_SETTINGS.heroAtelierLabel;
+    base.heroAtelierLinkText =
+      stored?.heroAtelierLinkText ?? SEED_SITE_SETTINGS.heroAtelierLinkText;
+    base.heroAtelierLinkHref =
+      stored?.heroAtelierLinkHref ?? SEED_SITE_SETTINGS.heroAtelierLinkHref;
+  }
+
+  // Spatial Light & Preview Medium Visualizer toggle (independent of global Default Rule)
+  if (flags.useHardcodedVisualizer) {
+    base.visualizerEyebrow = SEED_SITE_SETTINGS.visualizerEyebrow;
+    base.visualizerTitle = SEED_SITE_SETTINGS.visualizerTitle;
+    base.visualizerMoods = structuredClone(SEED_SITE_SETTINGS.visualizerMoods);
+    base.visualizerItems = structuredClone(SEED_SITE_SETTINGS.visualizerItems);
+  } else {
+    base.visualizerEyebrow = stored?.visualizerEyebrow ?? SEED_SITE_SETTINGS.visualizerEyebrow;
+    base.visualizerTitle = stored?.visualizerTitle ?? SEED_SITE_SETTINGS.visualizerTitle;
+    base.visualizerMoods = Array.isArray(stored?.visualizerMoods)
+      ? stored.visualizerMoods
+      : structuredClone(SEED_SITE_SETTINGS.visualizerMoods);
+    base.visualizerItems = Array.isArray(stored?.visualizerItems)
+      ? stored.visualizerItems
+      : structuredClone(SEED_SITE_SETTINGS.visualizerItems);
   }
 
   return {
@@ -981,6 +1055,8 @@ export async function getSiteSettings(): Promise<SiteSettingsHome> {
       useHardcodedAbout: true,
       useHardcodedReels: true,
       useHardcodedJournalCopy: true,
+      useHardcodedHero: true,
+      useHardcodedVisualizer: true,
     });
   }
 
@@ -2554,6 +2630,14 @@ export async function saveSiteSettings(
         typeof settings.useHardcodedJournalCopy === 'boolean'
           ? settings.useHardcodedJournalCopy
           : currentFlags.useHardcodedJournalCopy,
+      useHardcodedHero:
+        typeof settings.useHardcodedHero === 'boolean'
+          ? settings.useHardcodedHero
+          : currentFlags.useHardcodedHero,
+      useHardcodedVisualizer:
+        typeof settings.useHardcodedVisualizer === 'boolean'
+          ? settings.useHardcodedVisualizer
+          : currentFlags.useHardcodedVisualizer,
     };
 
     setUseDefaultSettingsRule(mergedFlags.useDefaultSettingsRule);
@@ -2593,6 +2677,14 @@ export async function saveSiteSettings(
       typeof settings.useHardcodedJournalCopy === 'boolean'
         ? settings.useHardcodedJournalCopy
         : currentFlags.useHardcodedJournalCopy,
+    useHardcodedHero:
+      typeof settings.useHardcodedHero === 'boolean'
+        ? settings.useHardcodedHero
+        : currentFlags.useHardcodedHero,
+    useHardcodedVisualizer:
+      typeof settings.useHardcodedVisualizer === 'boolean'
+        ? settings.useHardcodedVisualizer
+        : currentFlags.useHardcodedVisualizer,
   });
   invalidateSiteSettingsCache();
   const db = getAdminDb();

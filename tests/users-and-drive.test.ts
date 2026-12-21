@@ -431,6 +431,9 @@ test('independent About, Reels, and Journal toggles preserve Firestore data acro
       ],
       journalTitle: 'Custom Journal Heading',
       journalPageTitle: 'Custom Journal Page Title',
+      heroVideoUrl: 'https://example.com/custom-hero.mp4',
+      heroHeadline: 'Custom Hero Headline',
+      visualizerTitle: 'Custom Visualizer Title',
     });
 
     // Initially all toggles default to ON (hardcoded), yet raw stored Firestore values are preserved
@@ -439,9 +442,14 @@ test('independent About, Reels, and Journal toggles preserve Firestore data acro
     assert.equal(effective.about.adminName, SEED_SITE_SETTINGS.about.adminName);
     assert.equal(effective.reelsTitle, SEED_SITE_SETTINGS.reelsTitle);
     assert.equal(effective.journalTitle, SEED_SITE_SETTINGS.journalTitle);
+    assert.equal(effective.heroVideoUrl, SEED_SITE_SETTINGS.heroVideoUrl);
+    assert.equal(effective.heroHeadline, SEED_SITE_SETTINGS.heroHeadline);
+    assert.equal(effective.visualizerTitle, SEED_SITE_SETTINGS.visualizerTitle);
     assert.equal(rawStored.about.adminName, 'Custom Artist Name');
     assert.equal(rawStored.reelsTitle, 'Custom Studio Reels Title');
     assert.equal(rawStored.journalTitle, 'Custom Journal Heading');
+    assert.equal(rawStored.heroVideoUrl, 'https://example.com/custom-hero.mp4');
+    assert.equal(rawStored.visualizerTitle, 'Custom Visualizer Title');
 
     // 2. Turn About to Firebase (OFF) while Reels & Journal Copy remain Hardcoded (ON)
     await updateSiteSettingsToggles({ useHardcodedAbout: false });
@@ -467,22 +475,31 @@ test('independent About, Reels, and Journal toggles preserve Firestore data acro
       useHardcodedAbout: true,
       useHardcodedReels: true,
       useHardcodedJournalCopy: true,
+      useHardcodedHero: true,
+      useHardcodedVisualizer: true,
     });
     effective = await getSiteSettings();
     assert.equal(effective.about.adminName, SEED_SITE_SETTINGS.about.adminName);
     assert.equal(effective.reelsTitle, SEED_SITE_SETTINGS.reelsTitle);
     assert.equal(effective.journalTitle, SEED_SITE_SETTINGS.journalTitle);
+    assert.equal(effective.heroVideoUrl, SEED_SITE_SETTINGS.heroVideoUrl);
+    assert.equal(effective.visualizerTitle, SEED_SITE_SETTINGS.visualizerTitle);
 
     await updateSiteSettingsToggles({
       useHardcodedAbout: false,
       useHardcodedReels: false,
       useHardcodedJournalCopy: false,
+      useHardcodedHero: false,
+      useHardcodedVisualizer: false,
     });
     effective = await getSiteSettings();
     assert.equal(effective.about.adminName, 'Custom Artist Name');
     assert.equal(effective.reelsTitle, 'Custom Studio Reels Title');
     assert.equal(effective.reels[0].id, 'custom-reel-1');
     assert.equal(effective.journalTitle, 'Custom Journal Heading');
+    assert.equal(effective.heroVideoUrl, 'https://example.com/custom-hero.mp4');
+    assert.equal(effective.heroHeadline, 'Custom Hero Headline');
+    assert.equal(effective.visualizerTitle, 'Custom Visualizer Title');
   } finally {
     if (fs.existsSync(LOCAL_STORE)) fs.unlinkSync(LOCAL_STORE);
   }

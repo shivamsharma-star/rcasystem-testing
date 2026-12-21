@@ -146,6 +146,8 @@ interface OverviewPayload {
   useHardcodedAbout?: boolean;
   useHardcodedReels?: boolean;
   useHardcodedJournalCopy?: boolean;
+  useHardcodedHero?: boolean;
+  useHardcodedVisualizer?: boolean;
   counts?: AdminDashboardCounts;
   catalogue: {
     groups: GroupRecord[];
@@ -211,6 +213,8 @@ function createEmptyOverviewPayload(actorEmail: string): OverviewPayload {
     useHardcodedAbout: true,
     useHardcodedReels: true,
     useHardcodedJournalCopy: true,
+    useHardcodedHero: true,
+    useHardcodedVisualizer: true,
     catalogue: {
       groups: [],
       themes: [],
@@ -531,6 +535,14 @@ export function AdminWorkspace() {
               typeof fsSiteSettings.useHardcodedJournalCopy === 'boolean'
                 ? fsSiteSettings.useHardcodedJournalCopy
                 : incoming.useHardcodedJournalCopy,
+            useHardcodedHero:
+              typeof fsSiteSettings.useHardcodedHero === 'boolean'
+                ? fsSiteSettings.useHardcodedHero
+                : incoming.useHardcodedHero,
+            useHardcodedVisualizer:
+              typeof fsSiteSettings.useHardcodedVisualizer === 'boolean'
+                ? fsSiteSettings.useHardcodedVisualizer
+                : incoming.useHardcodedVisualizer,
             siteSettings: { ...(incoming.siteSettings || SEED_SITE_SETTINGS), ...fsSiteSettings },
           };
         }
@@ -609,6 +621,12 @@ export function AdminWorkspace() {
             }
             if (typeof payload.useHardcodedJournalCopy === 'boolean') {
               next.useHardcodedJournalCopy = payload.useHardcodedJournalCopy;
+            }
+            if (typeof payload.useHardcodedHero === 'boolean') {
+              next.useHardcodedHero = payload.useHardcodedHero;
+            }
+            if (typeof payload.useHardcodedVisualizer === 'boolean') {
+              next.useHardcodedVisualizer = payload.useHardcodedVisualizer;
             }
             if (payload.counts) next.counts = payload.counts;
             if (payload.catalogue) next.catalogue = payload.catalogue;
@@ -1492,7 +1510,9 @@ export function AdminWorkspace() {
       | 'useDefaultSettingsRule'
       | 'useHardcodedAbout'
       | 'useHardcodedReels'
-      | 'useHardcodedJournalCopy',
+      | 'useHardcodedJournalCopy'
+      | 'useHardcodedHero'
+      | 'useHardcodedVisualizer',
     enabled: boolean,
     label: string
   ) => {
@@ -1585,6 +1605,8 @@ export function AdminWorkspace() {
       useHardcodedAbout: data.useHardcodedAbout !== false,
       useHardcodedReels: data.useHardcodedReels !== false,
       useHardcodedJournalCopy: data.useHardcodedJournalCopy !== false,
+      useHardcodedHero: data.useHardcodedHero !== false,
+      useHardcodedVisualizer: data.useHardcodedVisualizer !== false,
     };
     setData((prev) =>
       prev
@@ -4072,7 +4094,7 @@ export function AdminWorkspace() {
                       <p className="text-xs text-[var(--rca-ink-secondary)] max-w-2xl">
                         {data.useDefaultSettingsRule !== false
                           ? 'Hardcoded Mode ON: Logo, Brand Copy, Hero, and Contact use built-in defaults. Your saved Firestore fields below remain preserved; turn OFF anytime to use them.'
-                          : 'Firebase Mode ON: Website renders your saved Firestore Branding, Hero & Contact copy. About, Reels, and Journal copy each have their own separate toggles.'}
+                          : 'Firebase Mode ON: Website renders your saved Firestore Branding, Contact & Footer copy. About, Hero, Reels, Visualizer, and Journal copy each have their own separate toggles.'}
                       </p>
                     </div>
                     <div className="flex items-center gap-3 shrink-0">
@@ -4655,6 +4677,55 @@ export function AdminWorkspace() {
                   )}
 
                   {heroReelsSubTab === 'hero' && (
+                    <div className="space-y-6">
+                      <div className="rounded-2xl border border-[var(--rca-gold)]/50 bg-[var(--rca-gold-tint)]/35 p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                        <div className="space-y-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-ui text-[10px] uppercase tracking-[0.16em] rounded-full border border-[var(--rca-gold)] bg-[var(--rca-card)] px-2.5 py-0.5 text-[var(--rca-gold-text)] font-semibold">
+                              {data.useHardcodedHero !== false
+                                ? 'Hardcoded Hero ON · 0 DB Reads'
+                                : 'Firebase Hero Active'}
+                            </span>
+                            <p className="font-display text-xl text-[var(--rca-ink)]">
+                              Homepage Hero Video &amp; Copy Source
+                            </p>
+                          </div>
+                          <p className="text-xs text-[var(--rca-ink-secondary)] max-w-2xl">
+                            {data.useHardcodedHero !== false
+                              ? 'Hardcoded Mode is ON: Homepage hero video, poster, headline & CTAs use built-in defaults. Your saved Firestore Hero fields below remain preserved.'
+                              : 'Firebase Mode is ON: Homepage hero video, poster, headline & CTAs load from your saved Firestore data below.'}
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-3 shrink-0">
+                          <button
+                            type="button"
+                            role="switch"
+                            aria-checked={data.useHardcodedHero !== false}
+                            onClick={() =>
+                              handleToggleSettingFlag(
+                                'useHardcodedHero',
+                                data.useHardcodedHero === false,
+                                'Hero Section'
+                              )
+                            }
+                            className={`relative inline-flex h-7 w-13 items-center rounded-full border transition-colors ${
+                              data.useHardcodedHero !== false
+                                ? 'border-emerald-600 bg-emerald-600'
+                                : 'border-[var(--rca-border-strong)] bg-[var(--rca-surface-muted)]'
+                            }`}
+                          >
+                            <span
+                              className={`inline-block h-5 w-5 transform rounded-full bg-white shadow transition-transform ${
+                                data.useHardcodedHero !== false ? 'translate-x-7' : 'translate-x-1'
+                              }`}
+                            />
+                          </button>
+                          <span className="font-ui text-[11px] uppercase tracking-[0.12em] font-medium">
+                            {data.useHardcodedHero !== false ? 'Hardcoded' : 'Firebase'}
+                          </span>
+                        </div>
+                      </div>
+
                   <section className="border border-[var(--rca-border)] bg-[var(--rca-card)] p-6 sm:p-8 space-y-6">
                     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-[var(--rca-border)] pb-4">
                       <h2 className="font-display text-2xl sm:text-3xl text-[var(--rca-ink)]">
@@ -4794,6 +4865,7 @@ export function AdminWorkspace() {
                       </div>
                     </div>
                   </section>
+                    </div>
                   )}
 
                   {heroReelsSubTab === 'reels' && (
@@ -5140,6 +5212,57 @@ export function AdminWorkspace() {
 
                   {/* Runtime Spatial Light & Preview Medium Visualizer Manager */}
                   {heroReelsSubTab === 'visualizer' && (
+                    <div className="space-y-6">
+                      <div className="rounded-2xl border border-[var(--rca-gold)]/50 bg-[var(--rca-gold-tint)]/35 p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                        <div className="space-y-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-ui text-[10px] uppercase tracking-[0.16em] rounded-full border border-[var(--rca-gold)] bg-[var(--rca-card)] px-2.5 py-0.5 text-[var(--rca-gold-text)] font-semibold">
+                              {data.useHardcodedVisualizer !== false
+                                ? 'Hardcoded Visualizer ON · 0 DB Reads'
+                                : 'Firebase Visualizer Active'}
+                            </span>
+                            <p className="font-display text-xl text-[var(--rca-ink)]">
+                              Spatial Visualizer Source
+                            </p>
+                          </div>
+                          <p className="text-xs text-[var(--rca-ink-secondary)] max-w-2xl">
+                            {data.useHardcodedVisualizer !== false
+                              ? 'Hardcoded Mode is ON: Lighting moods and Preview Medium cards use built-in defaults. Your saved Firestore Visualizer fields below remain preserved.'
+                              : 'Firebase Mode is ON: Lighting moods and Preview Medium cards load from your saved Firestore data below.'}
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-3 shrink-0">
+                          <button
+                            type="button"
+                            role="switch"
+                            aria-checked={data.useHardcodedVisualizer !== false}
+                            onClick={() =>
+                              handleToggleSettingFlag(
+                                'useHardcodedVisualizer',
+                                data.useHardcodedVisualizer === false,
+                                'Spatial Visualizer'
+                              )
+                            }
+                            className={`relative inline-flex h-7 w-13 items-center rounded-full border transition-colors ${
+                              data.useHardcodedVisualizer !== false
+                                ? 'border-emerald-600 bg-emerald-600'
+                                : 'border-[var(--rca-border-strong)] bg-[var(--rca-surface-muted)]'
+                            }`}
+                          >
+                            <span
+                              className={`inline-block h-5 w-5 transform rounded-full bg-white shadow transition-transform ${
+                                data.useHardcodedVisualizer !== false
+                                  ? 'translate-x-7'
+                                  : 'translate-x-1'
+                              }`}
+                            />
+                          </button>
+                          <span className="font-ui text-[11px] uppercase tracking-[0.12em] font-medium">
+                            {data.useHardcodedVisualizer !== false ? 'Hardcoded' : 'Firebase'}
+                          </span>
+                        </div>
+                      </div>
+
                   <section className="border border-[var(--rca-border)] bg-[var(--rca-card)] p-6 sm:p-8 space-y-6">
                     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-[var(--rca-border)] pb-4">
                       <div>
@@ -5417,6 +5540,7 @@ export function AdminWorkspace() {
                       </div>
                     </div>
                   </section>
+                    </div>
                   )}
                 </div>
               )}

@@ -1856,6 +1856,8 @@ export const SEED_SITE_SETTINGS: SiteSettingsHome = {
   useHardcodedAbout: true,
   useHardcodedReels: true,
   useHardcodedJournalCopy: true,
+  useHardcodedHero: true,
+  useHardcodedVisualizer: true,
   brandName: 'Richa Chandrawanshi Arts',
   brandTagline: 'Resin & Mixed-Media Studio',
   brandLogoUrl: '/images/rca-logo-light.png',

@@ -252,6 +252,8 @@ export async function GET(
           useHardcodedAbout: effectiveSettings.useHardcodedAbout !== false,
           useHardcodedReels: effectiveSettings.useHardcodedReels !== false,
           useHardcodedJournalCopy: effectiveSettings.useHardcodedJournalCopy !== false,
+          useHardcodedHero: effectiveSettings.useHardcodedHero !== false,
+          useHardcodedVisualizer: effectiveSettings.useHardcodedVisualizer !== false,
           ...(adminUsers ? { adminUsers } : {}),
         },
         { headers: noStoreHeaders }
@@ -584,6 +586,8 @@ export async function POST(
         useHardcodedAbout: effectiveSettings.useHardcodedAbout !== false,
         useHardcodedReels: effectiveSettings.useHardcodedReels !== false,
         useHardcodedJournalCopy: effectiveSettings.useHardcodedJournalCopy !== false,
+        useHardcodedHero: effectiveSettings.useHardcodedHero !== false,
+        useHardcodedVisualizer: effectiveSettings.useHardcodedVisualizer !== false,
         siteSettings: rawSettings,
         effectiveSiteSettings: effectiveSettings,
       });

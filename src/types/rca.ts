@@ -366,6 +366,8 @@ export interface SiteSettingsHome {
   useHardcodedAbout?: boolean;
   useHardcodedReels?: boolean;
   useHardcodedJournalCopy?: boolean;
+  useHardcodedHero?: boolean;
+  useHardcodedVisualizer?: boolean;
   brandName: string;
   brandTagline: string;
   brandLogoUrl?: string | null;
