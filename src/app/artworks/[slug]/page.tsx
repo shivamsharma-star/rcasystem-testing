@@ -1,7 +1,7 @@
 import React from 'react';
 import { notFound, redirect } from 'next/navigation';
 import type { Metadata } from 'next';
-import { getAllCatalogueData } from '@/lib/firebase/repository';
+import { getAllCatalogueData, getSiteSettings } from '@/lib/firebase/repository';
 import { ArtworkDetailClient } from '@/components/catalogue/ArtworkDetailClient';
 
 export const dynamic = 'force-dynamic';
@@ -29,7 +29,10 @@ export default async function ArtworkPage({
   params: Promise<{ slug: string }>;
 }) {
   const { slug } = await params;
-  const { groups, themes, artworks, sizes, subtypes } = await getAllCatalogueData(false);
+  const [{ groups, themes, artworks, sizes, subtypes }, settings] = await Promise.all([
+    getAllCatalogueData(false),
+    getSiteSettings(),
+  ]);
 
   const artwork = artworks.find((a) => a.slug === slug);
   if (!artwork) notFound();
@@ -84,6 +87,7 @@ export default async function ArtworkPage({
         sizes={sizes}
         relatedArtworks={relatedArtworks}
         themesMap={themesMap}
+        whatsappNumber={settings.contact.whatsappNumber}
       />
     </>
   );

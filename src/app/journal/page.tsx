@@ -13,20 +13,16 @@ export const metadata: Metadata = {
 
 export default async function JournalListPage() {
   const [posts, settings] = await Promise.all([getJournalPosts(false), getSiteSettings()]);
-  const pageEyebrow = settings.journalPageEyebrow?.trim() || 'Studio Journal';
-  const pageTitle = settings.journalPageTitle?.trim() || 'Essays, Process & Care';
+  const pageTitle = 'The Studio Journal';
   const pageSubtitle =
     settings.journalPageSubtitle?.trim() ||
-    'Reflections on material craft, natural light, and commissioning contemporary art for living spaces.';
+    'Reflections on material craft, studio process, caring for resin art, and stories behind our collections.';
 
   return (
     <div className="py-12 md:py-20 bg-[var(--rca-canvas)]">
       <div className="rca-container space-y-10">
         <div className="max-w-2xl space-y-3">
-          <p className="font-ui text-xs uppercase tracking-[0.22em] text-[var(--rca-gold-text)]">
-            {pageEyebrow}
-          </p>
-          <h1 className="font-display text-4xl sm:text-5xl text-[var(--rca-ink)]">
+          <h1 className="font-display italic text-4xl sm:text-5xl text-[var(--rca-ink)]">
             {pageTitle}
           </h1>
           <p className="text-base text-[var(--rca-ink-secondary)]">

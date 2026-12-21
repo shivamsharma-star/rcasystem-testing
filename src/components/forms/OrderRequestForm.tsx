@@ -10,6 +10,7 @@ import type {
   OrderRequestItem,
   ThemeRecord,
 } from '@/types/rca';
+import { COUNTRIES, getCountryConfig } from '@/data/countries';
 import { suggestLocationFromPincode } from '@/data/pincodes';
 import { useAuth } from '@/components/auth/AuthProvider';
 import { GoogleSignInButton } from '@/components/auth/GoogleSignInButton';
@@ -89,23 +90,29 @@ export function OrderRequestForm({
         a.name.toLowerCase() === initialArtworkSlug?.toLowerCase()
     ) || liveArtworks[0];
 
+  const [enquiryMode, setEnquiryMode] = useState<'quick' | 'full'>(
+    initialType === 'consultation' ? 'full' : 'quick'
+  );
   const [requestType, setRequestType] = useState<'order_request' | 'consultation'>(initialType);
   const [customerName, setCustomerName] = useState('');
   const [email, setEmail] = useState('');
   const [instagramId, setInstagramId] = useState('');
   const [whatsappNumber, setWhatsappNumber] = useState('');
+  const [country, setCountry] = useState('India');
   const [deliveryName, setDeliveryName] = useState('');
   const [deliveryAddress, setDeliveryAddress] = useState('');
   const [pincode, setPincode] = useState('');
   const [pincodeHint, setPincodeHint] = useState<string | null>(null);
+  const [pincodeSuggestion, setPincodeSuggestion] = useState<{ city?: string; state?: string } | null>(null);
   const [city, setCity] = useState('');
   const [stateName, setStateName] = useState('');
   const [deliveryPhone, setDeliveryPhone] = useState('');
   const [items, setItems] = useState<OrderRequestItem[]>([
     buildItemForArtwork(initialArtwork, initialVariantId),
   ]);
-  const [customizationNotes, setCustomizationNotes] = useState('N/A');
-  const [expectedDeliveryDate, setExpectedDeliveryDate] = useState('N/A');
+  const [customizationNotes, setCustomizationNotes] = useState('');
+  const [expectedDeliveryDate, setExpectedDeliveryDate] = useState('');
+  const countryCfg = useMemo(() => getCountryConfig(country), [country]);
   const [showMapPicker, setShowMapPicker] = useState(false);
   const [mapCoordinates, setMapCoordinates] = useState<{ lat: number; lng: number } | null>(null);
   const [customAnswers, setCustomAnswers] = useState<Record<string, string>>({});
@@ -168,20 +175,27 @@ export function OrderRequestForm({
   }, [user, profile]);
 
   const handlePincodeChange = (val: string) => {
-    const digits = val.replace(/\D/g, '').slice(0, 6);
-    setPincode(digits);
-    if (digits.length === 6) {
-      const suggestion = suggestLocationFromPincode(digits);
-      if (suggestion) {
-        if (suggestion.city && !city) setCity(suggestion.city);
-        if (suggestion.state) setStateName(suggestion.state);
-        setPincodeHint(
-          `Suggested region: ${[suggestion.city, suggestion.state].filter(Boolean).join(', ')}`
-        );
+    if (countryCfg.postalRule === 'in_pin') {
+      const digits = val.replace(/\D/g, '').slice(0, 6);
+      setPincode(digits);
+      if (digits.length === 6) {
+        const suggestion = suggestLocationFromPincode(digits);
+        if (suggestion) {
+          setPincodeSuggestion(suggestion);
+          setPincodeHint(
+            `Suggested: ${[suggestion.city, suggestion.state].filter(Boolean).join(', ')}`
+          );
+        } else {
+          setPincodeSuggestion(null);
+          setPincodeHint('Valid 6-digit Indian PIN code');
+        }
       } else {
-        setPincodeHint('Valid 6-digit Indian pincode');
+        setPincodeSuggestion(null);
+        setPincodeHint(null);
       }
     } else {
+      setPincode(val.slice(0, 16));
+      setPincodeSuggestion(null);
       setPincodeHint(null);
     }
   };
@@ -214,17 +228,19 @@ export function OrderRequestForm({
         headers: { 'Content-Type': 'application/json', ...headers },
         body: JSON.stringify({
           type: requestType,
+          enquiryMode,
           customerName,
           email: user?.email || email,
           instagramId,
           whatsappNumber,
-          deliveryName,
-          deliveryAddress,
-          pincode,
-          city,
-          state: stateName,
-          deliveryPhone,
-          mapCoordinates,
+          country,
+          deliveryName: enquiryMode === 'full' ? deliveryName : customerName,
+          deliveryAddress: enquiryMode === 'full' ? deliveryAddress : '',
+          pincode: enquiryMode === 'full' ? pincode : '',
+          city: enquiryMode === 'full' ? city : '',
+          state: enquiryMode === 'full' ? stateName : '',
+          deliveryPhone: enquiryMode === 'full' ? deliveryPhone || whatsappNumber : whatsappNumber,
+          mapCoordinates: enquiryMode === 'full' ? mapCoordinates : null,
           items,
           customizationNotes,
           expectedDeliveryDate,
@@ -337,48 +353,61 @@ export function OrderRequestForm({
     <form onSubmit={handleSubmit} className="space-y-8">
       <SignInRequiredBanner actionLabel="submit an order or consultation request" />
 
-      {/* Studio Notice Banner */}
-      <div className="border-l-2 border-[var(--rca-gold)] bg-[var(--rca-gold-tint)] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div className="space-y-1">
-          <p className="font-ui text-xs uppercase tracking-[0.16em] text-[var(--rca-gold-text)]">
-            Studio Commission Process
-          </p>
-          <p className="text-sm text-[var(--rca-ink)]">
-            Standard delivery timeline is 8-10 weeks. Shipping and packaging cost is extra.
-          </p>
+      {/* Separate Quick Artwork Enquiry vs Custom / Full Order Request */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap gap-2.5">
+          <button
+            type="button"
+            onClick={() => {
+              setEnquiryMode('quick');
+              setRequestType('order_request');
+            }}
+            className={`min-h-[44px] px-4 py-2 text-xs font-ui uppercase tracking-[0.14em] border transition-colors ${
+              enquiryMode === 'quick'
+                ? 'border-[var(--rca-cta-border)] bg-[var(--rca-cta-bg)] text-[var(--rca-cta-text)] font-medium'
+                : 'border-[var(--rca-border)] bg-[var(--rca-card)] text-[var(--rca-ink-secondary)] hover:border-[var(--rca-gold)]'
+            }`}
+          >
+            Artwork enquiry
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setEnquiryMode('full');
+              setRequestType('order_request');
+            }}
+            className={`min-h-[44px] px-4 py-2 text-xs font-ui uppercase tracking-[0.14em] border transition-colors ${
+              enquiryMode === 'full' && requestType === 'order_request'
+                ? 'border-[var(--rca-cta-border)] bg-[var(--rca-cta-bg)] text-[var(--rca-cta-text)] font-medium'
+                : 'border-[var(--rca-border)] bg-[var(--rca-card)] text-[var(--rca-ink-secondary)] hover:border-[var(--rca-gold)]'
+            }`}
+          >
+            Order request
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setEnquiryMode('full');
+              setRequestType('consultation');
+            }}
+            className={`min-h-[44px] px-4 py-2 text-xs font-ui uppercase tracking-[0.14em] border transition-colors ${
+              enquiryMode === 'full' && requestType === 'consultation'
+                ? 'border-[var(--rca-cta-border)] bg-[var(--rca-cta-bg)] text-[var(--rca-cta-text)] font-medium'
+                : 'border-[var(--rca-border)] bg-[var(--rca-card)] text-[var(--rca-ink-secondary)] hover:border-[var(--rca-gold)]'
+            }`}
+          >
+            Custom artwork
+          </button>
         </div>
         <div className="shrink-0">
           <GoogleSignInButton compact />
         </div>
       </div>
 
-      {/* Request Type Switch */}
-      <div className="flex gap-3">
-        {(
-          [
-            ['order_request', 'Artwork / Object Order Request'],
-            ['consultation', 'Installation / Bespoke Consultation'],
-          ] as const
-        ).map(([val, label]) => (
-          <button
-            key={val}
-            type="button"
-            onClick={() => setRequestType(val)}
-            className={`px-4 py-2 text-xs font-ui uppercase tracking-[0.14em] border transition-colors ${
-              requestType === val
-                ? 'border-[var(--rca-cta-border)] bg-[var(--rca-cta-bg)] text-[var(--rca-cta-text)] font-medium'
-                : 'border-[var(--rca-border)] bg-[var(--rca-card)] text-[var(--rca-ink-secondary)] hover:border-[var(--rca-gold)]'
-            }`}
-          >
-            {label}
-          </button>
-        ))}
-      </div>
-
-      {/* Collector Contact */}
+      {/* Your Details (renamed from Collector Details) */}
       <fieldset className="border border-[var(--rca-border)] bg-white p-6 space-y-5">
         <legend className="px-2 font-ui text-xs uppercase tracking-[0.18em] text-[var(--rca-gold-text)]">
-          Collector Details
+          Your details
         </legend>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
@@ -414,12 +443,11 @@ export function OrderRequestForm({
           {coreVisible('instagramId') && (
             <div>
               <label htmlFor="instagramId" className="block text-xs font-ui uppercase tracking-[0.12em] mb-1.5">
-                {coreLabel('instagramId', 'Instagram ID')} {coreRequired('instagramId', true) ? '*' : ''}
+                {coreLabel('instagramId', 'Instagram ID')} (Optional)
               </label>
               <input
                 id="instagramId"
-                required={coreRequired('instagramId', true)}
-                placeholder={coreFieldMap.get('instagramId')?.placeholder || '@username or N/A'}
+                placeholder="@username (optional)"
                 value={instagramId}
                 onChange={(e) => setInstagramId(e.target.value)}
                 className="w-full border border-[var(--rca-border-strong)] px-3.5 py-2.5 text-sm"
@@ -429,13 +457,13 @@ export function OrderRequestForm({
 
           <div>
             <label htmlFor="whatsappNumber" className="block text-xs font-ui uppercase tracking-[0.12em] mb-1.5">
-              {coreLabel('whatsappNumber', 'WhatsApp number')} *
+              {enquiryMode === 'quick' ? 'WhatsApp number (or email)' : 'WhatsApp number (with country code) *'}
             </label>
             <input
               id="whatsappNumber"
               type="tel"
-              required
-              placeholder="+91 98XXXXXXXX"
+              required={enquiryMode === 'full'}
+              placeholder="+91 98XXXXXXXX or +1 415..."
               value={whatsappNumber}
               onChange={(e) => setWhatsappNumber(e.target.value)}
               className="w-full border border-[var(--rca-border-strong)] px-3.5 py-2.5 text-sm"
@@ -475,13 +503,37 @@ export function OrderRequestForm({
         </div>
       </fieldset>
 
-      {/* Delivery Details */}
+      {/* International Delivery Details (shown on full order / consultation flow) */}
+      {enquiryMode === 'full' && (
       <fieldset className="border border-[var(--rca-border)] bg-white p-6 space-y-5">
         <legend className="px-2 font-ui text-xs uppercase tracking-[0.18em] text-[var(--rca-gold-text)]">
-          Delivery Address
+          Delivery Address (Worldwide Shipping)
         </legend>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
+          <div className="sm:col-span-2">
+            <label htmlFor="country" className="block text-xs font-ui uppercase tracking-[0.12em] mb-1.5">
+              Country *
+            </label>
+            <select
+              id="country"
+              required
+              value={country}
+              onChange={(e) => {
+                setCountry(e.target.value);
+                setPincodeHint(null);
+                setPincodeSuggestion(null);
+              }}
+              className="w-full border border-[var(--rca-border-strong)] bg-white px-3.5 py-2.5 text-sm"
+            >
+              {COUNTRIES.map((c) => (
+                <option key={c.code} value={c.name}>
+                  {c.name}
+                </option>
+              ))}
+            </select>
+          </div>
+
           <div>
             <label htmlFor="deliveryName" className="block text-xs font-ui uppercase tracking-[0.12em] mb-1.5">
               Name on delivery address *
@@ -497,12 +549,13 @@ export function OrderRequestForm({
 
           <div>
             <label htmlFor="deliveryPhone" className="block text-xs font-ui uppercase tracking-[0.12em] mb-1.5">
-              Delivery contact number *
+              Delivery phone (with country code) *
             </label>
             <input
               id="deliveryPhone"
               type="tel"
               required
+              placeholder={`${countryCfg.dialCode} ...`}
               value={deliveryPhone}
               onChange={(e) => setDeliveryPhone(e.target.value)}
               className="w-full border border-[var(--rca-border-strong)] px-3.5 py-2.5 text-sm"
@@ -525,6 +578,8 @@ export function OrderRequestForm({
             </div>
             {showMapPicker && (
               <LocationMapPicker
+                countryCode={countryCfg.code}
+                hasExistingAddress={Boolean(deliveryAddress.trim())}
                 onSelectLocation={(loc) => {
                   setDeliveryAddress(loc.address);
                   if (loc.pincode) handlePincodeChange(loc.pincode);
@@ -543,7 +598,7 @@ export function OrderRequestForm({
               className="w-full border border-[var(--rca-border-strong)] px-3.5 py-2.5 text-sm"
             />
             {mapCoordinates && (
-              <p className="text-[11px] text-[#1F6E4A]">
+              <p className="text-[11px] text-[var(--rca-success)]">
                 Map pin attached: {mapCoordinates.lat.toFixed(5)}, {mapCoordinates.lng.toFixed(5)}
               </p>
             )}
@@ -551,21 +606,34 @@ export function OrderRequestForm({
 
           <div>
             <label htmlFor="pincode" className="block text-xs font-ui uppercase tracking-[0.12em] mb-1.5">
-              Pincode (6 digits) *
+              {countryCfg.postalLabel} {countryCfg.postalRequired ? '*' : ''}
             </label>
             <input
               id="pincode"
-              required
-              inputMode="numeric"
-              pattern="\d{6}"
-              maxLength={6}
+              required={countryCfg.postalRequired}
+              inputMode={countryCfg.postalRule === 'in_pin' ? 'numeric' : 'text'}
               value={pincode}
               onChange={(e) => handlePincodeChange(e.target.value)}
-              placeholder="e.g. 560001"
+              placeholder={countryCfg.postalPlaceholder}
               className="w-full border border-[var(--rca-border-strong)] px-3.5 py-2.5 text-sm"
             />
             {pincodeHint && (
-              <p className="mt-1 text-[11px] text-[var(--rca-gold-text)]">{pincodeHint}</p>
+              <p className="mt-1 text-[11px] text-[var(--rca-gold-text)] flex flex-wrap items-center gap-2">
+                <span>{pincodeHint}</span>
+                {pincodeSuggestion && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (pincodeSuggestion.city) setCity(pincodeSuggestion.city);
+                      if (pincodeSuggestion.state) setStateName(pincodeSuggestion.state);
+                      setPincodeSuggestion(null);
+                    }}
+                    className="underline font-medium"
+                  >
+                    Apply
+                  </button>
+                )}
+              </p>
             )}
           </div>
 
@@ -584,11 +652,11 @@ export function OrderRequestForm({
 
           <div className="sm:col-span-2">
             <label htmlFor="state" className="block text-xs font-ui uppercase tracking-[0.12em] mb-1.5">
-              State *
+              {countryCfg.regionLabel} {countryCfg.regionRequired ? '*' : '(Optional)'}
             </label>
             <input
               id="state"
-              required
+              required={countryCfg.regionRequired}
               value={stateName}
               onChange={(e) => setStateName(e.target.value)}
               className="w-full border border-[var(--rca-border-strong)] px-3.5 py-2.5 text-sm"
@@ -596,6 +664,7 @@ export function OrderRequestForm({
           </div>
         </div>
       </fieldset>
+      )}
 
       {/* Multi-item Artwork Selection */}
       <fieldset className="border border-[var(--rca-border)] bg-white p-6 space-y-5">
@@ -743,39 +812,32 @@ export function OrderRequestForm({
                 htmlFor="customizationNotes"
                 className="block text-xs font-ui uppercase tracking-[0.12em] mb-1.5"
               >
-                {coreLabel('customizationNotes', 'Customization details + expected delivery date (or "N/A")')}{' '}
-                {coreRequired('customizationNotes', true) ? '*' : ''}
+                {enquiryMode === 'quick' ? 'Question or notes (Optional)' : 'Customisation details (Optional)'}
               </label>
               <textarea
                 id="customizationNotes"
                 rows={3}
-                required={coreRequired('customizationNotes', true)}
                 value={customizationNotes}
                 onChange={(e) => setCustomizationNotes(e.target.value)}
-                placeholder={
-                  coreFieldMap.get('customizationNotes')?.placeholder ||
-                  'Color palette notes, framing preference, wall dimensions, or "N/A"'
-                }
+                placeholder="Optional — colour palette, framing preference, wall dimensions, or questions"
                 className="w-full border border-[var(--rca-border-strong)] px-3.5 py-2.5 text-sm"
               />
             </div>
           )}
 
-          {coreVisible('expectedDeliveryDate') && (
+          {enquiryMode === 'full' && coreVisible('expectedDeliveryDate') && (
             <div>
               <label
                 htmlFor="expectedDeliveryDate"
                 className="block text-xs font-ui uppercase tracking-[0.12em] mb-1.5"
               >
-                {coreLabel('expectedDeliveryDate', 'Expected delivery date (or "N/A")')}{' '}
-                {coreRequired('expectedDeliveryDate', true) ? '*' : ''}
+                Desired date (Optional)
               </label>
               <input
                 id="expectedDeliveryDate"
-                required={coreRequired('expectedDeliveryDate', true)}
                 value={expectedDeliveryDate}
                 onChange={(e) => setExpectedDeliveryDate(e.target.value)}
-                placeholder={coreFieldMap.get('expectedDeliveryDate')?.placeholder || 'e.g. March 2027 or "N/A"'}
+                placeholder="e.g. June 2027 (optional)"
                 className="w-full border border-[var(--rca-border-strong)] px-3.5 py-2.5 text-sm"
               />
             </div>
@@ -859,9 +921,7 @@ export function OrderRequestForm({
             className="mt-1 h-4 w-4 accent-[var(--rca-ink)]"
           />
           <span>
-            I understand that submitting this form creates an enquiry / order request (not an instant
-            purchase), and that <strong>standard delivery timeline is 8-10 weeks</strong> with
-            shipping and packaging cost extra.
+            I acknowledge that most artworks take <strong>~8–10 weeks</strong> to create (estimate, not a guaranteed delivery date), with <strong>70% advance</strong> to confirm, <strong>30% before dispatch</strong>, and packing &amp; shipping extra.
           </span>
         </label>
 
@@ -871,17 +931,22 @@ export function OrderRequestForm({
           </p>
         )}
 
-        <button
-          type="submit"
-          disabled={!isSignedIn || submitting}
-          className="w-full sm:w-auto rca-btn-primary px-10 py-4 text-xs"
-        >
-          {!isSignedIn
-            ? 'Sign In Above to Submit'
-            : submitting
-            ? 'Submitting Request...'
-            : 'Submit Order / Enquiry Request'}
-        </button>
+        <div className="space-y-2">
+          <button
+            type="submit"
+            disabled={!isSignedIn || submitting}
+            className="w-full sm:w-auto rca-btn-primary px-10 py-4 text-xs"
+          >
+            {!isSignedIn
+              ? 'Sign In Above to Submit'
+              : submitting
+              ? 'Submitting...'
+              : 'Submit request'}
+          </button>
+          <p className="text-xs text-[var(--rca-ink-muted)]">
+            This sends your request to the studio. We&apos;ll confirm the quote and next steps.
+          </p>
+        </div>
       </div>
     </form>
   );

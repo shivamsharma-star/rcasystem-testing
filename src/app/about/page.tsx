@@ -22,6 +22,11 @@ export default async function AboutPage() {
   const adminEyebrow = about.adminSectionEyebrow?.trim() || 'The Artist & Studio';
   const adminPhotoUrl = about.adminPhotoUrl?.trim() || '/images/gallery-bespoke.svg';
 
+  const isPlaceholder = (text: string) => /\[studio note:|pending studio upload|editable in admin/i.test(text);
+  const bioParagraphs = (about.bioParagraphs || []).filter((p) => p && !isPlaceholder(p));
+  const achievements = (about.achievements || []).filter((a) => a && !isPlaceholder(a));
+  const mediaCoverage = (about.mediaCoverage || []).filter((m) => m.title && !isPlaceholder(`${m.outlet} ${m.title}`));
+
   return (
     <div>
       <section className="py-14 md:py-24 bg-[var(--rca-canvas-warm)] border-b border-[var(--rca-border)]">
@@ -55,7 +60,7 @@ export default async function AboutPage() {
               )}
             </div>
             <div className="space-y-4 text-base leading-relaxed text-[var(--rca-ink-secondary)]">
-              {about.bioParagraphs.map((para, i) => (
+              {bioParagraphs.map((para, i) => (
                 <p key={i}>{para}</p>
               ))}
             </div>
@@ -88,7 +93,7 @@ export default async function AboutPage() {
           <div className="space-y-5">
             <h2 className="font-display text-3xl text-[var(--rca-ink)]">Studio Milestones</h2>
             <ul className="space-y-3 border-t border-[var(--rca-border)] pt-5">
-              {about.achievements.map((item) => (
+              {achievements.map((item) => (
                 <li
                   key={item}
                   className="flex items-start gap-3 text-sm text-[var(--rca-ink-secondary)]"
@@ -100,10 +105,11 @@ export default async function AboutPage() {
             </ul>
           </div>
 
+          {mediaCoverage.length > 0 && (
           <div className="space-y-5">
             <h2 className="font-display text-3xl text-[var(--rca-ink)]">Media &amp; Features</h2>
             <div className="divide-y divide-[var(--rca-border)] border-t border-[var(--rca-border)]">
-              {about.mediaCoverage.map((item, idx) => (
+              {mediaCoverage.map((item, idx) => (
                 <div key={idx} className="py-4 flex items-center justify-between gap-4">
                   <div>
                     <p className="font-ui text-xs uppercase tracking-[0.16em] text-[var(--rca-gold-text)]">
@@ -127,6 +133,7 @@ export default async function AboutPage() {
               </a>
             </div>
           </div>
+          )}
         </div>
       </section>
 
@@ -145,10 +152,10 @@ export default async function AboutPage() {
           </p>
           <div className="pt-2">
             <Link
-              href="/order-request?type=consultation&artwork=Brand%20Collaboration"
+              href="/collaborations"
               className="rca-btn-primary rounded-full px-8 py-3.5 text-xs"
             >
-              Partner With RCA
+              Collaborate with us
             </Link>
           </div>
         </div>

@@ -843,6 +843,13 @@ export function resolveEffectiveSiteSettings(
     : {
         ...seed,
         ...(stored || {}),
+        contact: {
+          ...seed.contact,
+          ...(stored?.contact || {}),
+          facebookUrl: stored?.contact?.facebookUrl?.trim() || seed.contact.facebookUrl,
+          studioAddress: stored?.contact?.studioAddress?.trim() || seed.contact.studioAddress,
+          studioCity: stored?.contact?.studioCity?.trim() || seed.contact.studioCity,
+        },
       };
 
   // About section toggle (independent of global Default Rule)
@@ -952,6 +959,13 @@ export async function getRawStoredSiteSettings(): Promise<SiteSettingsHome> {
   return {
     ...seed,
     ...(raw || {}),
+    contact: {
+      ...seed.contact,
+      ...(raw?.contact || {}),
+      facebookUrl: raw?.contact?.facebookUrl?.trim() || seed.contact.facebookUrl,
+      studioAddress: raw?.contact?.studioAddress?.trim() || seed.contact.studioAddress,
+      studioCity: raw?.contact?.studioCity?.trim() || seed.contact.studioCity,
+    },
     about: {
       ...seed.about,
       ...(raw?.about || {}),

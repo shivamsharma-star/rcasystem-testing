@@ -72,8 +72,12 @@ function loadLeafletAssets(): Promise<LeafletGlobal> {
 
 export function LocationMapPicker({
   onSelectLocation,
+  countryCode,
+  hasExistingAddress = false,
 }: {
   onSelectLocation: (loc: LocationResult) => void;
+  countryCode?: string;
+  hasExistingAddress?: boolean;
 }) {
   const mapContainerRef = useRef<HTMLDivElement | null>(null);
   const mapInstanceRef = useRef<LeafletLikeMap | null>(null);
@@ -119,15 +123,14 @@ export function LocationMapPicker({
       const city = addr.city || addr.town || addr.village || addr.state_district || '';
       const loc: LocationResult = {
         address: data.display_name || `${lat.toFixed(5)}, ${lng.toFixed(5)}`,
-        pincode: addr.postcode?.replace(/\D/g, '').slice(0, 6),
+        pincode: addr.postcode || '',
         city,
         state: addr.state || '',
         lat,
         lng,
       };
       setResolved(loc);
-      onSelectRef.current(loc);
-      setStatus('Location selected and applied to your delivery fields.');
+      setStatus('Review the suggested address below — click Apply to use it.');
     } catch {
       const fallbackLoc: LocationResult = {
         address: `Pinned location (${lat.toFixed(5)}, ${lng.toFixed(5)})`,
@@ -135,8 +138,7 @@ export function LocationMapPicker({
         lng,
       };
       setResolved(fallbackLoc);
-      onSelectRef.current(fallbackLoc);
-      setStatus('Map pin applied. You can refine the address text below.');
+      setStatus('Map pin ready — click Apply only if you want to fill your address field.');
     } finally {
       setBusy(false);
     }
@@ -187,8 +189,9 @@ export function LocationMapPicker({
     setBusy(true);
     setStatus('Searching location...');
     try {
+      const cc = countryCode && countryCode !== 'OTHER' ? `&countrycodes=${encodeURIComponent(countryCode.toLowerCase())}` : '';
       const res = await fetch(
-        `https://nominatim.openstreetmap.org/search?format=json&countrycodes=in&limit=1&addressdetails=1&q=${encodeURIComponent(
+        `https://nominatim.openstreetmap.org/search?format=json${cc}&limit=1&addressdetails=1&q=${encodeURIComponent(
           query.trim()
         )}`
       );
@@ -214,7 +217,7 @@ export function LocationMapPicker({
       const addr = first.address || {};
       const loc: LocationResult = {
         address: first.display_name,
-        pincode: addr.postcode?.replace(/\D/g, '').slice(0, 6),
+        pincode: addr.postcode || '',
         city: addr.city || addr.town || '',
         state: addr.state || '',
         lat,
@@ -224,8 +227,7 @@ export function LocationMapPicker({
       if (markerRef.current) markerRef.current.setLatLng([lat, lng]);
       if (mapInstanceRef.current) mapInstanceRef.current.setView([lat, lng], 15);
       setResolved(loc);
-      onSelectLocation(loc);
-      setStatus('Found and applied to your delivery address.');
+      setStatus('Location found. Click Apply below if you want to use it in your address fields.');
     } catch {
       setStatus('Location search unavailable—please click on the map or enter address manually.');
     } finally {
@@ -307,9 +309,41 @@ export function LocationMapPicker({
       <p className="text-[11px] text-[var(--rca-ink-secondary)]">{status}</p>
 
       {resolved && (
-        <div className="border border-[#1F6E4A]/40 bg-white p-3 flex items-center gap-2 text-[11px] text-[#1F6E4A]">
-          <Check className="h-4 w-4 shrink-0" />
-          <span className="line-clamp-2">Selected: {resolved.address}</span>
+        <div className="border border-[var(--rca-gold)] bg-white p-3 space-y-2.5 text-[11px]">
+          <div className="flex items-start gap-2 text-[var(--rca-ink)]">
+            <Check className="h-4 w-4 shrink-0 text-[var(--rca-success)] mt-0.5" />
+            <span>
+              <strong>Suggested:</strong> {resolved.address}
+              {hasExistingAddress && (
+                <span className="block text-[var(--rca-danger)] mt-0.5">
+                  Applying this will replace your manually typed address.
+                </span>
+              )}
+            </span>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                onSelectRef.current(resolved);
+                setStatus('Suggested address applied.');
+                setResolved(null);
+              }}
+              className="rca-btn-primary px-3.5 py-1.5 text-[10px]"
+            >
+              {hasExistingAddress ? 'Replace typed address' : 'Apply this address'}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setResolved(null);
+                setStatus('Kept your manually entered address.');
+              }}
+              className="rca-btn-secondary px-3.5 py-1.5 text-[10px]"
+            >
+              Keep my address
+            </button>
+          </div>
         </div>
       )}
     </div>

@@ -13,7 +13,12 @@ export const metadata: Metadata = {
   alternates: { canonical: '/workshops' },
 };
 
-export default async function WorkshopsPage() {
+export default async function WorkshopsPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ event?: string }>;
+}) {
+  const sp = await searchParams;
   const [{ config, cities, events }, settings] = await Promise.all([
     getWorkshopsData(false),
     getSiteSettings(),
@@ -46,7 +51,7 @@ export default async function WorkshopsPage() {
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: JSON.stringify(eventsJsonLd) }}
       />
-      <WorkshopsExplorer config={config} cities={cities} events={events} formFields={formFields} />
+      <WorkshopsExplorer config={config} cities={cities} events={events} formFields={formFields} initialEventId={sp.event} />
     </>
   );
 }

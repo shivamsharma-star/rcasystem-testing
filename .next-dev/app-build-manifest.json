@@ -26,15 +26,20 @@
       "static/chunks/main-app.js",
       "static/chunks/app/page.js"
     ],
+    "/api/media/drive/[fileId]/route": [
+      "static/chunks/webpack.js",
+      "static/chunks/main-app.js",
+      "static/chunks/app/api/media/drive/[fileId]/route.js"
+    ],
     "/api/auth/sync-user/route": [
       "static/chunks/webpack.js",
       "static/chunks/main-app.js",
       "static/chunks/app/api/auth/sync-user/route.js"
     ],
-    "/api/admin/google-drive/route": [
+    "/journal/[slug]/page": [
       "static/chunks/webpack.js",
       "static/chunks/main-app.js",
-      "static/chunks/app/api/admin/google-drive/route.js"
+      "static/chunks/app/journal/[slug]/page.js"
     ],
     "/admin/loading": [
       "static/chunks/webpack.js",

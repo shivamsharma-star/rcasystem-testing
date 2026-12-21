@@ -41,6 +41,16 @@ export default async function HomePage() {
     .filter((a): a is NonNullable<typeof a> => Boolean(a))
     .slice(0, 6);
 
+  // Also ensure any live Ocean or SPA works appear cleanly in Bestsellers without dropping admin picks
+  const oceanSpaExtras = artworks.filter(
+    (a) =>
+      a.status === 'live' &&
+      !bestsellers.some((b) => b.id === a.id) &&
+      /\b(ocean|spa)\b/i.test(`${a.themeSlug} ${a.name} ${a.shortDescription}`)
+  );
+  const displayBestsellers =
+    oceanSpaExtras.length > 0 ? [...bestsellers, ...oceanSpaExtras].slice(0, 6) : bestsellers;
+
   const featuredThemes = settings.featuredThemeIds
     .map((id) => themes.find((t) => t.id === id))
     .filter((t): t is NonNullable<typeof t> => Boolean(t))
@@ -112,7 +122,7 @@ export default async function HomePage() {
           </Reveal>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-x-8 gap-y-12">
-            {bestsellers.map((art, idx) => (
+            {displayBestsellers.map((art, idx) => (
               <Reveal key={art.id} delayMs={idx * 70}>
                 <ArtworkCard
                   artwork={art}
@@ -235,7 +245,11 @@ export default async function HomePage() {
               </Reveal>
               <Reveal delayMs={100}>
                 <Link
-                  href={settings.upcomingWorkshopBanner.ctaHref || '/workshops'}
+                  href={
+                    upcomingWorkshops[0]
+                      ? `/workshops?event=${encodeURIComponent(upcomingWorkshops[0].id)}`
+                      : settings.upcomingWorkshopBanner.ctaHref || '/workshops'
+                  }
                   className="rca-btn-primary rounded-full px-8 py-4 text-xs shrink-0"
                 >
                   <span>
@@ -289,10 +303,10 @@ export default async function HomePage() {
                         {ev.feeInr != null ? `₹${ev.feeInr.toLocaleString('en-IN')}` : 'Studio Quote'}
                       </span>
                       <Link
-                        href="/workshops"
+                        href={`/workshops?event=${encodeURIComponent(ev.id)}`}
                         className="font-ui text-[11px] uppercase tracking-[0.16em] text-[var(--rca-gold-text)] hover:text-[var(--rca-ink)] font-medium"
                       >
-                        Reserve Seat →
+                        Request a seat →
                       </Link>
                     </div>
                   </article>

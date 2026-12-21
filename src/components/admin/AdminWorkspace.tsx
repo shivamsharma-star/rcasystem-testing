@@ -40,7 +40,7 @@ import { useAuth } from '@/components/auth/AuthProvider';
 import { GoogleSignInButton } from '@/components/auth/GoogleSignInButton';
 import { ThemeToggleButton } from '@/components/layout/ThemeProvider';
 import { parseInstagramReel } from '@/lib/instagram';
-import { resolveMediaUrl } from '@/lib/mediaUrl';
+import { resolveBrandLogo, resolveMediaUrl } from '@/lib/mediaUrl';
 import { ShimmerBlock } from '@/components/ui/Shimmer';
 import { AdminAnalytics } from './AdminAnalytics';
 import { AdminJournalSection, type JournalSubTab } from './AdminJournalSection';
@@ -1260,25 +1260,60 @@ export function AdminWorkspace() {
   }
 
   if (!isAuthorizedStaff) {
+    const loginBrandLogo = resolveBrandLogo(data?.siteSettings.brandLogoUrl);
     return (
-      <div className="py-20 bg-[#0F0F0E] text-white min-h-screen flex items-center">
-        <div className="rca-container max-w-lg border border-[#2C2A25] bg-[#171715] p-8 sm:p-10 space-y-6 shadow-2xl">
-          <div className="space-y-2">
-            <p className="font-ui text-xs uppercase tracking-[0.24em] text-[#DFC072]">
-              Admin Panel
-            </p>
-            <h1 className="font-display text-4xl text-white">Richa Chandrawanshi Arts</h1>
-            <p className="text-sm text-[#C7C2B8] leading-relaxed">
-              Sign in with an authorized Google account to manage catalogue enquiries, workshop
-              registrations, journals, orders, and users.
-            </p>
+      <div className="py-20 bg-[var(--rca-canvas-warm)] text-[var(--rca-ink)] min-h-screen flex items-center">
+        <div className="rca-container max-w-lg rounded-2xl border border-[var(--rca-border-strong)] bg-[var(--rca-card)] p-8 sm:p-10 space-y-6 shadow-2xl">
+          <div className="flex items-start justify-between gap-4">
+            <div className="space-y-3">
+              <Link href="/" aria-label="Richa Chandrawanshi Arts" className="inline-block">
+                {loginBrandLogo.isCustom ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img
+                    src={loginBrandLogo.lightSrc}
+                    alt={data?.siteSettings.brandName || 'Richa Chandrawanshi Arts'}
+                    className="h-14 w-auto max-w-[200px] object-contain"
+                  />
+                ) : (
+                  <>
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={loginBrandLogo.lightSrc}
+                      alt="Richa Chandrawanshi Arts"
+                      width={800}
+                      height={439}
+                      className="rca-logo-for-light h-14 w-auto object-contain"
+                    />
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={loginBrandLogo.darkSrc}
+                      alt="Richa Chandrawanshi Arts"
+                      width={800}
+                      height={439}
+                      className="rca-logo-for-dark h-14 w-auto object-contain"
+                    />
+                  </>
+                )}
+              </Link>
+              <p className="font-ui text-xs uppercase tracking-[0.24em] text-[var(--rca-gold-text)]">
+                Admin Panel
+              </p>
+              <h1 className="font-display text-3xl sm:text-4xl text-[var(--rca-ink)]">
+                Studio Dashboard
+              </h1>
+              <p className="text-sm text-[var(--rca-ink-secondary)] leading-relaxed">
+                Sign in with an authorized Google account to manage catalogue enquiries, workshop
+                registrations, journals, orders, and users.
+              </p>
+            </div>
+            <ThemeToggleButton />
           </div>
 
           <GoogleSignInButton requestDriveScope />
 
           {!isConfigured && (
-            <div className="border-t border-[#2C2A25] pt-5 space-y-3">
-              <div className="flex items-start gap-2 text-xs text-[#DFC072]">
+            <div className="border-t border-[var(--rca-border)] pt-5 space-y-3">
+              <div className="flex items-start gap-2 text-xs text-[var(--rca-gold-text)]">
                 <ShieldAlert className="h-4 w-4 shrink-0 mt-0.5" />
                 <span>
                   Preview mode is available while live sign-in keys are being configured.
@@ -1287,7 +1322,7 @@ export function AdminWorkspace() {
               <button
                 type="button"
                 onClick={() => enablePreviewStaff('richa.chandrawanshi.arts@gmail.com')}
-                className="w-full border border-[#DFC072] bg-[#DFC072] py-3 font-ui text-xs uppercase tracking-[0.16em] text-[#111111] font-medium hover:bg-white transition-colors"
+                className="w-full rca-btn-primary py-3 text-xs"
               >
                 Enter Preview Admin
               </button>
@@ -1295,7 +1330,7 @@ export function AdminWorkspace() {
           )}
 
           {user && !isAdmin && (
-            <p className="text-xs text-[#F87171]">
+            <p className="text-xs text-[var(--rca-danger)]">
               Signed in as {user.email}, which does not currently have admin access (`isAdmin: true`).
             </p>
           )}
@@ -1783,33 +1818,67 @@ export function AdminWorkspace() {
         }`}
       >
         <div>
-          <div className="p-5 border-b border-[#262522] flex items-center justify-between gap-2">
-            <div className="flex items-center gap-3 min-w-0">
+          <div className="p-5 border-b border-[#262522] space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              {(() => {
+                const adminLogo = resolveBrandLogo(data?.siteSettings.brandLogoUrl);
+                const adminBrandName =
+                  data?.siteSettings.brandName?.trim() || 'Richa Chandrawanshi Arts';
+                return (
+                  <Link
+                    href="/"
+                    target="_blank"
+                    aria-label={adminBrandName}
+                    className="flex items-center gap-2.5 min-w-0"
+                  >
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={adminLogo.darkSrc}
+                      alt={adminBrandName}
+                      width={800}
+                      height={439}
+                      className={
+                        adminLogo.isCustom
+                          ? 'h-9 w-auto max-w-[140px] object-contain shrink-0'
+                          : 'h-11 w-auto object-contain shrink-0'
+                      }
+                    />
+                    {adminLogo.isCustom && (
+                      <span className="font-display italic text-base text-white truncate">
+                        {adminBrandName}
+                      </span>
+                    )}
+                  </Link>
+                );
+              })()}
+              <button
+                type="button"
+                onClick={() => setSidebarOpen(false)}
+                className="lg:hidden text-[#A39E93] hover:text-white"
+                aria-label="Close sidebar"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="flex items-center gap-2.5 min-w-0 pt-2 border-t border-[#22211E]">
               {data?.siteSettings.about?.adminPhotoUrl && (
                 // eslint-disable-next-line @next/next/no-img-element
                 <img
                   src={data.siteSettings.about.adminPhotoUrl}
                   alt={data.siteSettings.about.adminName || 'Admin'}
-                  className="h-10 w-10 rounded-full object-cover border border-[#DFC072]/60 shrink-0"
+                  className="h-8 w-8 rounded-full object-cover border border-[#DFC072]/60 shrink-0"
                 />
               )}
               <div className="min-w-0">
-                <p className="font-display text-xl tracking-[0.04em] text-white truncate">
+                <p className="font-display text-base leading-tight text-white truncate">
                   {data?.siteSettings.about?.adminName?.trim() || 'Richa Chandrawanshi'}
                 </p>
-                <p className="font-ui text-[10px] uppercase tracking-[0.2em] text-[#DFC072] truncate">
+                <p className="font-ui text-[9px] uppercase tracking-[0.2em] text-[#DFC072] truncate">
                   {data?.siteSettings.about?.adminTitle?.trim() || 'Admin Dashboard'}
                 </p>
               </div>
             </div>
-            <button
-              type="button"
-              onClick={() => setSidebarOpen(false)}
-              className="lg:hidden text-[#A39E93] hover:text-white"
-              aria-label="Close sidebar"
-            >
-              <X className="h-5 w-5" />
-            </button>
           </div>
 
           <nav className="p-3 space-y-4">
@@ -4110,6 +4179,96 @@ export function AdminWorkspace() {
                               siteSettings: {
                                 ...data.siteSettings,
                                 contact: { ...data.siteSettings.contact, email: e.target.value },
+                              },
+                            })
+                          }
+                          className="w-full border border-[var(--rca-border-strong)] px-3 py-2"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block font-ui uppercase tracking-[0.12em] mb-1">
+                          WhatsApp Display Number
+                        </label>
+                        <input
+                          value={data.siteSettings.contact.whatsappDisplay}
+                          placeholder="+91 86606 93683"
+                          onChange={(e) =>
+                            setData({
+                              ...data,
+                              siteSettings: {
+                                ...data.siteSettings,
+                                contact: {
+                                  ...data.siteSettings.contact,
+                                  whatsappDisplay: e.target.value,
+                                },
+                              },
+                            })
+                          }
+                          className="w-full border border-[var(--rca-border-strong)] px-3 py-2"
+                        />
+                      </div>
+                      <div>
+                        <label className="block font-ui uppercase tracking-[0.12em] mb-1">
+                          Instagram URL
+                        </label>
+                        <input
+                          value={data.siteSettings.contact.instagramUrl}
+                          onChange={(e) =>
+                            setData({
+                              ...data,
+                              siteSettings: {
+                                ...data.siteSettings,
+                                contact: {
+                                  ...data.siteSettings.contact,
+                                  instagramUrl: e.target.value,
+                                },
+                              },
+                            })
+                          }
+                          className="w-full border border-[var(--rca-border-strong)] px-3 py-2"
+                        />
+                      </div>
+                      <div>
+                        <label className="block font-ui uppercase tracking-[0.12em] mb-1">
+                          Facebook URL
+                        </label>
+                        <input
+                          value={data.siteSettings.contact.facebookUrl || ''}
+                          placeholder="https://www.facebook.com/..."
+                          onChange={(e) =>
+                            setData({
+                              ...data,
+                              siteSettings: {
+                                ...data.siteSettings,
+                                contact: {
+                                  ...data.siteSettings.contact,
+                                  facebookUrl: e.target.value,
+                                },
+                              },
+                            })
+                          }
+                          className="w-full border border-[var(--rca-border-strong)] px-3 py-2"
+                        />
+                      </div>
+
+                      <div className="md:col-span-3">
+                        <label className="block font-ui uppercase tracking-[0.12em] mb-1">
+                          Studio Address
+                        </label>
+                        <textarea
+                          rows={2}
+                          value={data.siteSettings.contact.studioAddress || ''}
+                          placeholder="Mahadev Stationary, 1st Floor, Banjara Layout Main Road, Horamavu Agara, Horamavu, Bengaluru, Karnataka – 560113, India."
+                          onChange={(e) =>
+                            setData({
+                              ...data,
+                              siteSettings: {
+                                ...data.siteSettings,
+                                contact: {
+                                  ...data.siteSettings.contact,
+                                  studioAddress: e.target.value,
+                                },
                               },
                             })
                           }

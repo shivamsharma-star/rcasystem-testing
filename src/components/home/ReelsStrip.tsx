@@ -203,8 +203,20 @@ export function ReelsStrip({
   };
 
   const modalParsed = modalReel ? parseInstagramReel(modalReel.reelUrl || '') : null;
+  const modalResolved = modalReel ? resolvedMap[modalReel.id] : undefined;
+  const modalExplicitVideo = modalReel
+    ? resolveMediaUrl(modalReel.videoUrl) ||
+      (modalParsed?.isDirectVideo ? resolveMediaUrl(modalParsed.canonicalUrl || modalReel.reelUrl) : null)
+    : null;
+  const modalVideoUrl =
+    modalExplicitVideo ||
+    (!modalParsed?.isSpecificPost ? modalResolved?.streamUrl || modalResolved?.mp4Url || null : null);
+  const modalPosterUrl = modalReel
+    ? modalResolved?.posterUrl || resolveMediaUrl(modalReel.thumbnailUrl) || undefined
+    : undefined;
   const modalProfileEmbed = modalReel ? getInstagramProfileEmbedUrl(modalReel.reelUrl) : null;
   const modalIframeUrl = modalParsed?.embedUrl || modalProfileEmbed;
+  const modalVideoFailed = modalReel ? Boolean(videoErrorIds[modalReel.id]) : false;
 
   return (
     <section
@@ -505,21 +517,27 @@ export function ReelsStrip({
               </button>
             </div>
             <div className="aspect-[9/16] w-full bg-black">
-              {modalIframeUrl ? (
+              {modalVideoUrl && !modalVideoFailed ? (
+                <video
+                  src={modalVideoUrl}
+                  poster={modalPosterUrl}
+                  controls
+                  autoPlay
+                  playsInline
+                  onError={() => {
+                    if (modalReel) {
+                      setVideoErrorIds((prev) => ({ ...prev, [modalReel.id]: true }));
+                    }
+                  }}
+                  className="h-full w-full bg-black object-contain"
+                />
+              ) : modalIframeUrl ? (
                 <iframe
                   src={modalIframeUrl}
                   title={modalReel.title}
                   className="h-full w-full border-0 bg-white"
                   allow="autoplay; clipboard-write; encrypted-media; picture-in-picture; web-share"
                   allowFullScreen
-                />
-              ) : modalReel.videoUrl ? (
-                <video
-                  src={resolveMediaUrl(modalReel.videoUrl)}
-                  controls
-                  autoPlay
-                  playsInline
-                  className="h-full w-full object-cover"
                 />
               ) : (
                 <div className="flex h-full flex-col items-center justify-center p-6 text-center text-sm text-white/75 space-y-4">

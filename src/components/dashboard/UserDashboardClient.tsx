@@ -41,9 +41,27 @@ interface DashboardPayload {
   firebaseAdmin?: boolean;
 }
 
+const ORDER_STAGES = [
+  'Enquiry received',
+  'Quote shared',
+  'Advance verified',
+  'Production',
+  'Dispatch',
+  'Delivery',
+] as const;
+
+function getOrderStageIndex(status: string, paidAmountInr: number): number {
+  if (status === 'delivered') return 5;
+  if (status === 'shipped') return 4;
+  if (status === 'in_production') return 3;
+  if (status === 'advance_paid' || status === 'paid') return 2;
+  if (status === 'confirmed') return paidAmountInr > 0 ? 2 : 1;
+  return 0;
+}
+
 const PAYMENT_STATUS_META: Record<string, { label: string; pill: string }> = {
   manual_review: {
-    label: 'Submitted · Pending Studio Verification',
+    label: 'Payment submitted for verification',
     pill: 'border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300',
   },
   paid: {
@@ -341,6 +359,9 @@ export function UserDashboardClient({
           </div>
 
           <div className="flex flex-wrap items-center gap-3 shrink-0">
+            <Link href="/contact" className="rca-btn-secondary px-4 py-2.5 text-xs">
+              Contact Us
+            </Link>
             <button
               type="button"
               onClick={() => setActiveTab('profile')}
@@ -839,13 +860,41 @@ export function UserDashboardClient({
                           {ord.outstandingInr.toLocaleString('en-IN')}
                         </p>
                       </div>
-                      <Link
-                        href={`/pay/${ord.orderRef}`}
-                        className="rca-btn-primary px-5 py-2.5 text-[11px] shrink-0"
-                      >
-                        Open Payment Portal
-                      </Link>
+                      <div className="flex flex-wrap gap-2 shrink-0">
+                        <Link
+                          href={`/pay/${ord.orderRef}`}
+                          className="rca-btn-primary px-5 py-2.5 text-[11px]"
+                        >
+                          Open Payment Portal
+                        </Link>
+                        <Link
+                          href="/contact"
+                          className="rca-btn-secondary px-4 py-2.5 text-[11px]"
+                        >
+                          Contact Us
+                        </Link>
+                      </div>
                     </div>
+
+                    {ord.status !== 'cancelled' && ord.status !== 'refunded' && (
+                      <ol aria-label="Order progress" className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 pt-2">
+                        {ORDER_STAGES.map((stage, idx) => {
+                          const done = idx <= getOrderStageIndex(ord.status, ord.paidAmountInr);
+                          return (
+                            <li
+                              key={stage}
+                              className={`rounded-lg border px-2.5 py-1.5 text-[10px] font-ui ${
+                                done
+                                  ? 'border-[var(--rca-gold)] bg-[var(--rca-gold-tint)] text-[var(--rca-gold-text)] font-semibold'
+                                  : 'border-[var(--rca-border)] bg-[var(--rca-canvas-warm)] text-[var(--rca-ink-muted)]'
+                              }`}
+                            >
+                              {idx + 1}. {stage}
+                            </li>
+                          );
+                        })}
+                      </ol>
+                    )}
 
                     {(ord.payments || []).length > 0 && (
                       <div className="rounded-xl border border-[var(--rca-border)] bg-[var(--rca-canvas-warm)] p-4 space-y-2.5">

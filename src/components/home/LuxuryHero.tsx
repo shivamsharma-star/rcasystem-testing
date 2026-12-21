@@ -187,7 +187,7 @@ export function LuxuryHero({ settings }: { settings: SiteSettingsHome }) {
             className="animate-hero-in-delay-1 font-display text-4xl sm:text-6xl lg:text-[4.75rem] leading-[1.05] tracking-[-0.015em] text-white"
             style={{ textShadow: '0 4px 28px rgba(0,0,0,0.45)' }}
           >
-            {settings.heroHeadline || 'Art that becomes part of your space'}
+            {settings.heroHeadline || 'Art for your space.'}
           </h1>
 
           <p
@@ -195,7 +195,7 @@ export function LuxuryHero({ settings }: { settings: SiteSettingsHome }) {
             style={{ textShadow: '0 2px 16px rgba(0,0,0,0.45)' }}
           >
             {settings.heroSubheadline ||
-              'Original resin and mixed-media works, bespoke commissions, and intimate studio workshops by Richa Chandrawanshi.'}
+              'Discover original, handcrafted artworks by Richa.'}
           </p>
 
           <div className="animate-hero-in-delay-2 flex flex-wrap items-center gap-3.5 pt-2">
@@ -203,14 +203,14 @@ export function LuxuryHero({ settings }: { settings: SiteSettingsHome }) {
               href={settings.heroCtaHref || '/artworks'}
               className="inline-flex items-center gap-2.5 rounded-full border border-[#DFC072] bg-[#DFC072] px-6 sm:px-8 py-3.5 sm:py-4 font-ui text-[11px] sm:text-xs uppercase tracking-[0.18em] text-[#1A1A1A] font-semibold shadow-lg hover:bg-white hover:border-white transition-all"
             >
-              <span>{settings.heroCtaLabel || 'EXPLORE ARTWORKS'}</span>
+              <span>{settings.heroCtaLabel || 'Explore artworks'}</span>
               <ArrowRight className="h-4 w-4" aria-hidden="true" />
             </Link>
             <Link
-              href={settings.heroSecondaryCtaHref || '/custom-artworks'}
+              href={settings.heroSecondaryCtaHref || '/order-request?type=consultation'}
               className="inline-flex items-center gap-2 rounded-full border border-white/45 bg-black/35 backdrop-blur-md px-5 sm:px-7 py-3.5 sm:py-4 font-ui text-[11px] sm:text-xs uppercase tracking-[0.18em] text-white hover:border-[#DFC072] hover:text-[#DFC072] transition-all"
             >
-              <span>{settings.heroSecondaryCtaLabel || 'Commission a Piece'}</span>
+              <span>{settings.heroSecondaryCtaLabel || 'Create with Richa'}</span>
               <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
             </Link>
           </div>

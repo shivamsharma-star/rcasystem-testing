@@ -40,3 +40,39 @@ export function resolveMediaUrl(rawUrl: string | null | undefined): string {
   }
   return clean;
 }
+
+const LEGACY_OR_DEFAULT_LOGOS = new Set([
+  '/api/media/drive/1X6bNUw92dp3CbQyDhnd5SrTdJjf9lyJS',
+  '/images/rca-logo-crest.svg',
+  '/images/rca-logo-light.png',
+  '/images/rca-logo-dark.png',
+  '/logo.png',
+]);
+
+export interface ResolvedBrandLogo {
+  isCustom: boolean;
+  lightSrc: string;
+  darkSrc: string;
+}
+
+/**
+ * Hybrid brand logo resolver:
+ * - Uses the processed transparent local RCA lockup variants for light & dark surfaces
+ *   when no custom logo is set in Firebase (or while still pointing to the old placeholder).
+ * - Automatically switches to any new logo URL uploaded in Admin / Firebase.
+ */
+export function resolveBrandLogo(rawUrl: string | null | undefined): ResolvedBrandLogo {
+  const resolved = resolveMediaUrl(rawUrl);
+  if (!resolved || LEGACY_OR_DEFAULT_LOGOS.has(resolved)) {
+    return {
+      isCustom: false,
+      lightSrc: '/images/rca-logo-light.png',
+      darkSrc: '/images/rca-logo-dark.png',
+    };
+  }
+  return {
+    isCustom: true,
+    lightSrc: resolved,
+    darkSrc: resolved,
+  };
+}

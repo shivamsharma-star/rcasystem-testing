@@ -441,7 +441,9 @@ export interface SiteSettingsHome {
     whatsappDisplay: string;
     instagramHandle: string;
     instagramUrl: string;
+    facebookUrl?: string;
     studioCity: string;
+    studioAddress?: string;
   };
   legal: Record<'privacy' | 'terms' | 'shipping' | 'refund', { title: string; updatedAt: string; body: string }>;
 }
@@ -468,11 +470,13 @@ export interface OrderRequestItem {
 export interface EnquiryRecord {
   id: string;
   type: 'order_request' | 'consultation' | 'workshop' | 'contact';
+  enquiryMode?: 'quick' | 'full';
   userId?: string | null;
   customerName: string;
   instagramId: string;
   whatsappNumber: string;
   email?: string;
+  country?: string;
   deliveryName: string;
   deliveryAddress: string;
   pincode: string;
@@ -482,7 +486,7 @@ export interface EnquiryRecord {
   mapCoordinates?: { lat: number; lng: number } | null;
   items: OrderRequestItem[];
   customizationNotes: string;
-  expectedDeliveryDate: string; // or "N/A"
+  expectedDeliveryDate: string;
   customAnswers?: Record<string, string>;
   referenceImageUrl?: string | null;
   consentGiven: boolean;

@@ -66,7 +66,7 @@ export function ArtworkCard({ artwork, theme, group, subtype }: ArtworkCardProps
               {theme && <span>{theme.name}</span>}
             </div>
           )}
-          <h3 className="font-display text-2xl text-[var(--rca-ink)] leading-snug">
+          <h3 translate="no" className="font-display italic text-2xl text-[var(--rca-ink)] leading-snug">
             <Link href={href} className="hover:text-[var(--rca-gold-text)] transition-colors">
               {artwork.name}
             </Link>
@@ -93,7 +93,7 @@ export function ArtworkCard({ artwork, theme, group, subtype }: ArtworkCardProps
               ? 'Preview & Notify List'
               : artwork.showPrice && artwork.variants[0]?.priceInr
               ? `From ₹${artwork.variants[0].priceInr.toLocaleString('en-IN')}`
-              : 'Available on Enquiry'}
+              : 'Price on request'}
           </span>
           <Link
             href={href}

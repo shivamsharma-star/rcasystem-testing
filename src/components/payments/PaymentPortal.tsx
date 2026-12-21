@@ -332,7 +332,7 @@ export function PaymentPortal({
         }
         setFeedback({
           ok: true,
-          text: json.message || 'Submitted! Your payment status is now visible in your Collector Dashboard.',
+          text: json.message || 'Payment submitted for verification. You can track its status in your dashboard.',
         });
         setUtrNumber('');
         setPayerUpiId('');
@@ -458,6 +458,20 @@ export function PaymentPortal({
               <div className="flex justify-between font-semibold text-base text-[var(--rca-ink)]">
                 <span>Outstanding Balance</span>
                 <span>₹{order.outstandingInr.toLocaleString('en-IN')}</span>
+              </div>
+            </div>
+
+            <div className="rounded-lg border border-[var(--rca-gold)]/35 bg-[var(--rca-gold-tint)] p-3.5 text-xs space-y-1">
+              <p className="font-ui uppercase tracking-[0.12em] text-[var(--rca-gold-text)] font-semibold">
+                70 / 30 Payment Schedule
+              </p>
+              <div className="flex justify-between text-[var(--rca-ink)]">
+                <span>70% Advance (to confirm)</span>
+                <span>₹{Math.round(order.totalInr * 0.7).toLocaleString('en-IN')}</span>
+              </div>
+              <div className="flex justify-between text-[var(--rca-ink)]">
+                <span>30% Balance (before dispatch)</span>
+                <span>₹{(order.totalInr - Math.round(order.totalInr * 0.7)).toLocaleString('en-IN')}</span>
               </div>
             </div>
 
@@ -630,9 +644,31 @@ export function PaymentPortal({
                           className="w-full border border-[var(--rca-border-strong)] px-3 py-2 text-sm"
                         />
                       </div>
+                      <div className="flex flex-wrap gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setPurpose('advance');
+                            setManualAmount(Math.min(order.outstandingInr, Math.max(1, Math.round(order.totalInr * 0.7))));
+                          }}
+                          className="border border-[var(--rca-border-strong)] bg-[var(--rca-canvas-warm)] px-2.5 py-1.5 font-ui text-[10px] uppercase tracking-[0.1em] hover:border-[var(--rca-gold)]"
+                        >
+                          70% Advance
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setPurpose(order.paidAmountInr > 0 ? 'balance' : 'full');
+                            setManualAmount(Math.max(1, order.outstandingInr));
+                          }}
+                          className="border border-[var(--rca-border-strong)] bg-[var(--rca-canvas-warm)] px-2.5 py-1.5 font-ui text-[10px] uppercase tracking-[0.1em] hover:border-[var(--rca-gold)]"
+                        >
+                          {order.paidAmountInr > 0 ? '30% Balance' : 'Full Due'}
+                        </button>
+                      </div>
                       <a
                         href={upiUri}
-                        className="block text-center border border-[var(--rca-border-strong)] py-2 font-ui text-xs uppercase tracking-[0.12em] text-[var(--rca-ink)] sm:hidden"
+                        className="block text-center rca-btn-primary py-2.5 text-xs"
                       >
                         Open UPI App
                       </a>
@@ -713,7 +749,7 @@ export function PaymentPortal({
                         ? 'Sign In Above to Submit Transaction'
                         : submitting
                         ? 'Submitting...'
-                        : 'Submit Transaction ID & Time for Verification'}
+                        : 'Submit payment for verification'}
                     </button>
                   </form>
                 </div>
@@ -767,7 +803,7 @@ export function PaymentPortal({
                       <td className="py-3">
                         <span className="font-ui uppercase tracking-[0.12em]">
                           {p.status === 'manual_review'
-                            ? 'Pending Studio Verification'
+                            ? 'Payment submitted for verification'
                             : p.status === 'paid'
                             ? 'Verified & Paid'
                             : p.status === 'failed'

@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
+import Link from 'next/link';
 import type { BrandLogoItem } from '@/types/rca';
 
 export function BrandLogosBanner({
@@ -51,6 +52,12 @@ export function BrandLogosBanner({
           <h2 className="font-display text-2xl sm:text-3xl text-[var(--rca-ink)] leading-snug">
             {heading}
           </h2>
+          <Link
+            href="/collaborations"
+            className="inline-block pt-1 font-ui text-[11px] uppercase tracking-[0.14em] text-[var(--rca-gold-text)] underline underline-offset-4 hover:text-[var(--rca-ink)]"
+          >
+            Collaborate with us →
+          </Link>
         </div>
 
         <div className={`grid ${gridColsClass} gap-4 sm:gap-5`}>

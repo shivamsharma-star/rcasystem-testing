@@ -24,6 +24,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     '/artworks',
     '/custom-artworks',
     '/workshops',
+    '/collaborations',
     '/journal',
     '/about',
     '/contact',

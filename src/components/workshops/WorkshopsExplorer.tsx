@@ -31,7 +31,8 @@ export function WorkshopsExplorer({
   cities,
   events,
   formFields = DEFAULT_WORKSHOP_FORM_FIELDS,
-}: WorkshopsExplorerProps) {
+  initialEventId,
+}: WorkshopsExplorerProps & { initialEventId?: string }) {
   const { user, profile, previewStaffEmail, getAuthHeaders } = useAuth();
   const isSignedIn = Boolean(user || previewStaffEmail);
   const verifiedName = user?.displayName || profile?.displayName || '';
@@ -80,6 +81,26 @@ export function WorkshopsExplorer({
   const liveEvents = useMemo(
     () => events.filter((e) => e.status === 'live'),
     [events]
+  );
+
+  useEffect(() => {
+    if (!initialEventId) return;
+    const match = liveEvents.find((ev) => ev.id === initialEventId);
+    if (match) setRegisterTarget(match);
+  }, [initialEventId, liveEvents]);
+
+  const cleanAdminCopy = (text?: string | null) =>
+    (text || '')
+      .replace(/\(?\s*(?:fee|venue|minimum billing|editable).*?admin.*?\)\.?/gi, '')
+      .replace(/editable studio offer terms\.?/gi, '')
+      .trim();
+
+  const publicOffers = useMemo(
+    () =>
+      (config.offers || []).filter(
+        (o) => o.active && !/editable studio offer|admin\s*>\s*workshops/i.test(`${o.title} ${o.terms}`)
+      ),
+    [config.offers]
   );
   const archivedEvents = useMemo(
     () => events.filter((e) => e.status === 'archived'),
@@ -190,8 +211,8 @@ export function WorkshopsExplorer({
           <p className="font-ui text-xs uppercase tracking-[0.22em] text-[var(--rca-gold-text)]">
             {config.pageEyebrow || 'Studio Learning · Private · Online · Offline'}
           </p>
-          <h1 className="font-display text-4xl sm:text-5xl text-[var(--rca-ink)]">
-            {config.pageTitle || 'Resin & Mixed-Media Workshops'}
+          <h1 className="font-display italic text-4xl sm:text-5xl text-[var(--rca-ink)]">
+            {config.pageTitle || 'Art workshops'}
           </h1>
           <p className="text-base leading-relaxed text-[var(--rca-ink-secondary)]">
             {config.pageSubtitle ||
@@ -248,20 +269,18 @@ export function WorkshopsExplorer({
           })}
         </section>
 
-        {/* Active Offers */}
-        {config.offers.some((o) => o.active) && (
+        {/* Active Offers (hidden when no public offer or only internal placeholder copy) */}
+        {publicOffers.length > 0 && (
           <section className="border border-[var(--rca-gold)] bg-[var(--rca-gold-tint)] p-6 space-y-2">
             <p className="font-ui text-xs uppercase tracking-[0.18em] text-[var(--rca-gold-text)]">
-              Studio Notes &amp; Offers
+              Current Offer
             </p>
-            {config.offers
-              .filter((o) => o.active)
-              .map((offer) => (
-                <div key={offer.id}>
-                  <h2 className="font-display text-xl text-[var(--rca-ink)]">{offer.title}</h2>
-                  <p className="text-sm text-[var(--rca-ink-secondary)]">{offer.terms}</p>
-                </div>
-              ))}
+            {publicOffers.map((offer) => (
+              <div key={offer.id}>
+                <h2 className="font-display text-xl text-[var(--rca-ink)]">{offer.title}</h2>
+                <p className="text-sm text-[var(--rca-ink-secondary)]">{cleanAdminCopy(offer.terms)}</p>
+              </div>
+            ))}
           </section>
         )}
 
@@ -347,8 +366,8 @@ export function WorkshopsExplorer({
                   <p className="font-ui text-xs uppercase tracking-[0.18em] text-[var(--rca-gold-text)] mb-1">
                     {config.privateSectionEyebrow || 'Private Workshops'}
                   </p>
-                  <h2 className="font-display text-3xl text-[var(--rca-ink)]">
-                    {config.privateSectionTitle || 'Bespoke Group Sessions & Corporate Offsites'}
+                  <h2 className="font-display italic text-3xl text-[var(--rca-ink)]">
+                    Private &amp; Corporate Workshops
                   </h2>
                 </div>
                 <button
@@ -392,7 +411,9 @@ export function WorkshopsExplorer({
                         ? `Minimum billing: ₹${tier.minimumBillingInr.toLocaleString('en-IN')}`
                         : 'Minimum billing: On studio quote'}
                     </p>
-                    <p className="text-[11px] text-[var(--rca-ink-muted)]">{tier.notes}</p>
+                    {cleanAdminCopy(tier.notes) && (
+                      <p className="text-[11px] text-[var(--rca-ink-muted)]">{cleanAdminCopy(tier.notes)}</p>
+                    )}
                   </div>
                 ))}
               </div>
@@ -439,7 +460,7 @@ export function WorkshopsExplorer({
                         </div>
                         <h3 className="font-display text-2xl text-[var(--rca-ink)]">{ev.title}</h3>
                         <p className="text-sm text-[var(--rca-ink-secondary)] leading-relaxed">
-                          {ev.description}
+                          {cleanAdminCopy(ev.description)}
                         </p>
                         <ul className="space-y-1.5 pt-2 text-xs text-[var(--rca-ink)]">
                           <li className="flex items-center gap-2">
@@ -469,7 +490,7 @@ export function WorkshopsExplorer({
                           }}
                           className="rca-btn-primary px-4 py-2 text-xs"
                         >
-                          Register / Enquire
+                          Request a seat
                         </button>
                       </div>
                     </article>
@@ -503,7 +524,7 @@ export function WorkshopsExplorer({
                               }}
                               className="border border-[var(--rca-ink)] px-4 py-2 font-ui text-xs uppercase tracking-[0.14em] shrink-0"
                             >
-                              Register
+                              Request a seat
                             </button>
                           </div>
                         ))}
@@ -558,7 +579,7 @@ export function WorkshopsExplorer({
         {archivedEvents.length > 0 && (
           <section className="border-t border-[var(--rca-border)] pt-12">
             <p className="font-ui text-xs uppercase tracking-[0.18em] text-[var(--rca-ink-muted)] mb-4">
-              Past Editions Archive (Auto-Archived After Event Date)
+              Past Editions
             </p>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               {archivedEvents.map((ev) => (
@@ -584,9 +605,9 @@ export function WorkshopsExplorer({
         <div
           role="dialog"
           aria-modal="true"
-          className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-black/60 flex items-end sm:items-center justify-center p-0 sm:p-4"
         >
-          <div className="bg-[var(--rca-card)] border border-[var(--rca-border-strong)] max-w-lg w-full p-6 space-y-4 relative max-h-[90vh] overflow-y-auto">
+          <div className="bg-[var(--rca-card)] border border-[var(--rca-border-strong)] rounded-t-2xl sm:rounded-none max-w-lg w-full p-6 space-y-4 relative max-h-[90dvh] overflow-y-auto">
             <button
               type="button"
               aria-label="Close registration modal"
@@ -602,8 +623,10 @@ export function WorkshopsExplorer({
             <p className="font-ui text-xs uppercase tracking-[0.18em] text-[var(--rca-gold-text)]">
               {privateEnquiryOpen ? 'Private Workshop Enquiry' : 'Workshop Seat Request'}
             </p>
-            <h2 className="font-display text-2xl text-[var(--rca-ink)]">
-              {registerTarget?.title || 'Private Group Session'}
+            <h2 className="font-display italic text-2xl text-[var(--rca-ink)]">
+              {privateEnquiryOpen
+                ? 'Enquire about a private workshop'
+                : `Register for ${registerTarget?.title || 'workshop'}`}
             </h2>
 
             <div>
@@ -647,7 +670,14 @@ export function WorkshopsExplorer({
               className="space-y-3"
             >
               <SignInRequiredBanner actionLabel="register for a workshop" />
-              {activeFormFields.map((field) => {
+              {activeFormFields
+                .filter((field) => {
+                  if (!privateEnquiryOpen && registerTarget) {
+                    if (field.key === 'preferredDate' || field.key === 'preferredTime') return false;
+                  }
+                  return true;
+                })
+                .map((field) => {
                 if (field.key === 'customerName') {
                   return (
                     <div key={field.id}>
@@ -810,7 +840,7 @@ export function WorkshopsExplorer({
                   ? 'Sending...'
                   : feedback?.ok
                   ? 'Submitted ✓'
-                  : 'Submit Request'}
+                  : 'Request a seat'}
               </button>
             </form>
           </div>

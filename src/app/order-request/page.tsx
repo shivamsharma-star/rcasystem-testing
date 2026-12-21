@@ -1,6 +1,6 @@
 import React from 'react';
 import type { Metadata } from 'next';
-import { getAllCatalogueData, getSiteSettings } from '@/lib/firebase/repository';
+import { getSiteSettings, getAllCatalogueData } from '@/lib/firebase/repository';
 import { resolveFormFields } from '@/lib/formDefaults';
 import { OrderRequestForm } from '@/components/forms/OrderRequestForm';
 
@@ -23,20 +23,18 @@ export default async function OrderRequestPage({
     getSiteSettings(),
   ]);
 
+  const isConsultation = sp.type === 'consultation';
+
   return (
     <div className="py-12 md:py-20 bg-[var(--rca-canvas-warm)]">
       <div className="rca-container max-w-4xl">
-        <div className="mb-10 space-y-3">
-          <p className="font-ui text-xs uppercase tracking-[0.22em] text-[var(--rca-gold-text)]">
-            Studio Commission &amp; Order Request
-          </p>
-          <h1 className="font-display text-4xl sm:text-5xl text-[var(--rca-ink)]">
-            Request an Artwork or Consultation
+        <div className="mb-8 space-y-2.5">
+          <h1 className="font-display italic text-4xl sm:text-5xl text-[var(--rca-ink)]">
+            {isConsultation ? 'Create with Richa' : 'Request an artwork'}
           </h1>
           <p className="text-sm sm:text-base text-[var(--rca-ink-secondary)] max-w-2xl">
-            Every work at Richa Chandrawanshi Arts is handcrafted to order. Share your preferred
-            piece, inch size, and delivery destination—our studio will confirm availability and
-            share your official order link.
+            Share your preferred piece, size in inches, or custom idea. This sends your request to
+            the studio and we&apos;ll confirm the quote and next steps.
           </p>
         </div>
 

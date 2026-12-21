@@ -2,6 +2,7 @@ import type { Metadata } from 'next';
 import './globals.css';
 import { AuthProvider } from '@/components/auth/AuthProvider';
 import { ThemeProvider } from '@/components/layout/ThemeProvider';
+import { LanguageProvider } from '@/components/i18n/LanguageProvider';
 import { StudioPreloader } from '@/components/layout/StudioPreloader';
 import { GoogleOneTap } from '@/components/auth/GoogleOneTap';
 import { Header } from '@/components/layout/Header';
@@ -10,7 +11,7 @@ import { ConsentBanner } from '@/components/layout/ConsentBanner';
 import { WhatsAppConcierge } from '@/components/layout/WhatsAppConcierge';
 import { ScrollProgressBar } from '@/components/ui/ScrollProgressBar';
 import { LuxuryCursor } from '@/components/ui/LuxuryCursor';
-import { getCatalogueNavData, getSiteSettings } from '@/lib/firebase/repository';
+import { getCatalogueNavData, getSiteSettings, getWorkshopsData } from '@/lib/firebase/repository';
 import { resolveMediaUrl } from '@/lib/mediaUrl';
 
 const siteUrl =
@@ -43,10 +44,21 @@ export default async function RootLayout({
 }: Readonly<{
   children: React.ReactNode;
 }>) {
-  const [{ groups, themes }, settings] = await Promise.all([
+  const [{ groups, themes }, settings, workshopsData] = await Promise.all([
     getCatalogueNavData(),
     getSiteSettings(),
+    getWorkshopsData(false),
   ]);
+
+  const todayIso = new Date(Date.now() + 5.5 * 60 * 60 * 1000).toISOString().slice(0, 10);
+  const nextWorkshop =
+    workshopsData.events
+      .filter((ev) => ev.status === 'live' && ev.date && ev.date >= todayIso)
+      .sort((a, b) => a.date.localeCompare(b.date))[0] || null;
+
+  const sameAsLinks = [settings.contact.instagramUrl, settings.contact.facebookUrl].filter(
+    (u): u is string => Boolean(u && u.trim())
+  );
 
   const orgJsonLd = {
     '@context': 'https://schema.org',
@@ -55,7 +67,19 @@ export default async function RootLayout({
     alternateName: 'RCA',
     url: siteUrl,
     email: settings.contact.email,
-    sameAs: [settings.contact.instagramUrl],
+    sameAs: sameAsLinks,
+    ...(settings.contact.studioAddress
+      ? {
+          address: {
+            '@type': 'PostalAddress',
+            streetAddress: 'Mahadev Stationary, 1st Floor, Banjara Layout Main Road, Horamavu Agara, Horamavu',
+            addressLocality: 'Bengaluru',
+            addressRegion: 'Karnataka',
+            postalCode: '560113',
+            addressCountry: 'IN',
+          },
+        }
+      : {}),
     contactPoint: {
       '@type': 'ContactPoint',
       telephone: `+${settings.contact.whatsappNumber}`,
@@ -65,11 +89,11 @@ export default async function RootLayout({
   };
 
   return (
-    <html lang="en" suppressHydrationWarning>
+    <html lang="en" data-theme="light" suppressHydrationWarning>
       <head>
         <script
           dangerouslySetInnerHTML={{
-            __html: `(function(){try{var t=localStorage.getItem('rca_theme');document.documentElement.dataset.theme=t==='dark'?'dark':'light';}catch(e){}})();`,
+            __html: `(function(){try{var t=localStorage.getItem('rca_theme_mode');document.documentElement.dataset.theme=t==='dark'?'dark':'light';}catch(e){document.documentElement.dataset.theme='light';}})();`,
           }}
         />
         <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -77,7 +101,7 @@ export default async function RootLayout({
         {/* eslint-disable-next-line @next/next/no-page-custom-font */}
         <link
           rel="stylesheet"
-          href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@400;500;600&family=Inter:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600&display=swap"
+          href="https://fonts.googleapis.com/css2?family=EB+Garamond:ital,wght@0,400;0,500;0,600;1,400;1,500&family=Inter:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600&display=swap"
         />
       </head>
       <body className="min-h-screen flex flex-col bg-[var(--rca-canvas)] text-[var(--rca-ink)]">
@@ -86,6 +110,7 @@ export default async function RootLayout({
           dangerouslySetInnerHTML={{ __html: JSON.stringify(orgJsonLd) }}
         />
         <ThemeProvider>
+          <LanguageProvider>
           <AuthProvider>
             <StudioPreloader
               brandName={settings.brandName}
@@ -96,7 +121,7 @@ export default async function RootLayout({
             <LuxuryCursor />
             <ScrollProgressBar />
             <GoogleOneTap />
-            <Header groups={groups} themes={themes} settings={settings} />
+            <Header groups={groups} themes={themes} settings={settings} nextWorkshop={nextWorkshop} />
             <main id="main-content" className="flex-1">
               {children}
             </main>
@@ -108,6 +133,7 @@ export default async function RootLayout({
             />
             <ConsentBanner />
           </AuthProvider>
+          </LanguageProvider>
         </ThemeProvider>
       </body>
     </html>

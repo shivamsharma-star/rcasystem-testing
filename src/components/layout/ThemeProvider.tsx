@@ -17,7 +17,7 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
   const [theme, setTheme] = useState<ThemeMode>('light');
 
   useEffect(() => {
-    const saved = window.localStorage.getItem('rca_theme');
+    const saved = window.localStorage.getItem('rca_theme_mode');
     const initial: ThemeMode = saved === 'dark' ? 'dark' : 'light';
     setTheme(initial);
     document.documentElement.dataset.theme = initial;
@@ -27,7 +27,7 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     setTheme((prev) => {
       const next: ThemeMode = prev === 'light' ? 'dark' : 'light';
       document.documentElement.dataset.theme = next;
-      window.localStorage.setItem('rca_theme', next);
+      window.localStorage.setItem('rca_theme_mode', next);
       return next;
     });
   };

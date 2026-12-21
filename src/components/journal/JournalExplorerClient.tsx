@@ -8,31 +8,40 @@ import { GalleryImage } from '@/components/ui/GalleryImage';
 
 const DEFAULT_CATEGORIES = [
   'All',
-  'Techniques',
-  'Colour Theory',
-  'Preservation',
+  'Behind the Scenes',
   'Artist Stories',
-  'FAQs',
+  'Creative Process',
+  'Art Care',
+  'Projects & Collections',
+  'Studio Updates',
 ];
+
+function isDemoOrTestPost(post: JournalPostRecord): boolean {
+  return /\b(test post|demo post|sample post|lorem ipsum|placeholder)\b/i.test(
+    `${post.title} ${post.slug} ${post.excerpt}`
+  ) || /^(test|demo)\b/i.test(post.title.trim());
+}
+
+function mapToFilter(rawCategory?: string | null): string {
+  const cat = (rawCategory || '').toLowerCase();
+  if (cat.includes('behind')) return 'Behind the Scenes';
+  if (cat.includes('artist') || cat.includes('stor')) return 'Artist Stories';
+  if (cat.includes('process') || cat.includes('technique') || cat.includes('colour') || cat.includes('color')) return 'Creative Process';
+  if (cat.includes('care') || cat.includes('preserv') || cat.includes('collector') || cat.includes('faq')) return 'Art Care';
+  if (cat.includes('project') || cat.includes('collection') || cat.includes('collab')) return 'Projects & Collections';
+  return 'Studio Updates';
+}
 
 export function JournalExplorerClient({ posts }: { posts: JournalPostRecord[] }) {
   const [selectedCategory, setSelectedCategory] = useState<string>('All');
 
-  const categories = useMemo(() => {
-    const set = new Set<string>(DEFAULT_CATEGORIES);
-    for (const p of posts) {
-      if (p.category && p.category.trim()) {
-        set.add(p.category.trim());
-      }
-    }
-    return Array.from(set);
-  }, [posts]);
+  const publicPosts = useMemo(() => posts.filter((p) => !isDemoOrTestPost(p)), [posts]);
+  const categories = DEFAULT_CATEGORIES;
 
   const filteredPosts = useMemo(() => {
-    if (selectedCategory === 'All') return posts;
-    const target = selectedCategory.toLowerCase();
-    return posts.filter((p) => (p.category || '').toLowerCase().includes(target));
-  }, [posts, selectedCategory]);
+    if (selectedCategory === 'All') return publicPosts;
+    return publicPosts.filter((p) => mapToFilter(p.category) === selectedCategory);
+  }, [publicPosts, selectedCategory]);
 
   return (
     <div className="space-y-10">

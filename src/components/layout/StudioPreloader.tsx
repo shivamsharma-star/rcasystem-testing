@@ -2,7 +2,7 @@
 
 import React, { useEffect, useRef, useState } from 'react';
 import { usePathname } from 'next/navigation';
-import { resolveMediaUrl } from '@/lib/mediaUrl';
+import { resolveBrandLogo } from '@/lib/mediaUrl';
 
 interface StudioPreloaderProps {
   brandName: string;
@@ -64,7 +64,10 @@ export function StudioPreloader({
       startFadeOut();
     }, 1400);
 
-    return () => {
+    const resolvedName = brandName?.trim() || 'Richa Chandrawanshi Arts';
+  const brandLogo = resolveBrandLogo(brandLogoUrl);
+
+  return () => {
       window.clearTimeout(minTimer);
       window.clearTimeout(maxTimer);
     };
@@ -80,6 +83,9 @@ export function StudioPreloader({
   };
 
   if (phase === 'done') return null;
+
+  const resolvedName = brandName?.trim() || 'Richa Chandrawanshi Arts';
+  const brandLogo = resolveBrandLogo(brandLogoUrl);
 
   return (
     <div
@@ -131,9 +137,13 @@ export function StudioPreloader({
           </svg>
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img
-            src={resolveMediaUrl(brandLogoUrl) || '/images/rca-logo-crest.svg'}
-            alt={brandName}
-            className="h-16 w-16 rounded-full object-cover border border-[#DFC072]/60 shadow-xl"
+            src={brandLogo.darkSrc}
+            alt={resolvedName}
+            className={
+              brandLogo.isCustom
+                ? 'h-16 w-16 rounded-full object-contain border border-[#DFC072]/60 shadow-xl'
+                : 'h-14 w-auto max-w-[106px] object-contain drop-shadow-[0_6px_24px_rgba(0,0,0,0.6)]'
+            }
           />
         </div>
 
@@ -141,9 +151,11 @@ export function StudioPreloader({
           <p className="font-ui text-[10px] uppercase tracking-[0.32em] text-[#DFC072]">
             {brandTagline || 'Resin & Mixed-Media Studio'}
           </p>
-          <p className="font-display text-3xl sm:text-4xl tracking-[0.04em] text-white">
-            {brandName}
-          </p>
+          {brandLogo.isCustom && (
+            <p className="font-display text-3xl sm:text-4xl tracking-[0.04em] text-white">
+              {resolvedName}
+            </p>
+          )}
         </div>
 
         <div className="w-48 h-[2px] overflow-hidden rounded-full bg-white/15">

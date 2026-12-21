@@ -304,9 +304,9 @@ export function buildStudioKnowledgeIndex(input: StudioKnowledgeInput): RagChunk
     id: 'contact:details',
     sourceType: 'contact',
     title: 'Contact & Location',
-    content: `Studio City: ${settings.contact.studioCity}. WhatsApp: ${settings.contact.whatsappDisplay}. Email: ${settings.contact.email}. Instagram: ${settings.contact.instagramHandle}.`,
+    content: `Business Name: ${settings.brandName}. Studio Address: ${settings.contact.studioAddress || settings.contact.studioCity}. Official WhatsApp: ${settings.contact.whatsappDisplay}. Email ID: ${settings.contact.email}. Instagram: ${settings.contact.instagramHandle} (${settings.contact.instagramUrl}).${settings.contact.facebookUrl ? ` Facebook: ${settings.contact.facebookUrl}.` : ''}`,
     url: '/contact',
-    tags: ['contact', 'whatsapp', 'email', 'instagram', 'location', 'city', 'phone'],
+    tags: ['contact', 'whatsapp', 'email', 'instagram', 'facebook', 'address', 'location', 'city', 'phone', 'bengaluru'],
   });
 
   for (const [key, doc] of Object.entries(settings.legal)) {

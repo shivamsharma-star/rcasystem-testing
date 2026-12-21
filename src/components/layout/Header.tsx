@@ -4,19 +4,23 @@ import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { ChevronDown, Menu, X } from 'lucide-react';
-import type { GroupRecord, SiteSettingsHome, ThemeRecord } from '@/types/rca';
+import type { GroupRecord, SiteSettingsHome, ThemeRecord, WorkshopEventRecord } from '@/types/rca';
 import { GoogleSignInButton } from '@/components/auth/GoogleSignInButton';
+import { LanguageSwitcher } from '@/components/i18n/LanguageSwitcher';
+import { useLanguage } from '@/components/i18n/LanguageProvider';
 import { ThemeToggleButton } from './ThemeProvider';
-import { resolveMediaUrl } from '@/lib/mediaUrl';
+import { resolveBrandLogo } from '@/lib/mediaUrl';
 
 interface HeaderProps {
   groups: GroupRecord[];
   themes: ThemeRecord[];
   settings: SiteSettingsHome;
+  nextWorkshop?: WorkshopEventRecord | null;
 }
 
-export function Header({ groups, themes, settings }: HeaderProps) {
+export function Header({ groups, themes, settings, nextWorkshop }: HeaderProps) {
   const pathname = usePathname();
+  const { t } = useLanguage();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [openMenu, setOpenMenu] = useState<'collections' | 'commissions' | null>(null);
   const [scrolled, setScrolled] = useState(false);
@@ -34,6 +38,9 @@ export function Header({ groups, themes, settings }: HeaderProps) {
   }, []);
 
   if (pathname?.startsWith('/admin')) return null;
+
+  const brandName = settings.brandName?.trim() || 'Richa Chandrawanshi Arts';
+  const brandLogo = resolveBrandLogo(settings.brandLogoUrl);
 
   const catalogueGroups = groups.filter((g) => g.defaultAction !== 'consultation');
   const commissionGroups = groups.filter((g) => g.defaultAction === 'consultation');
@@ -58,31 +65,73 @@ export function Header({ groups, themes, settings }: HeaderProps) {
         Skip to content
       </a>
 
-      {/* Subtle Top Studio Announcement Strip (Dynamic from Firestore) */}
-      <div className="bg-[#111111] text-[#E6E0D3] text-[10px] sm:text-[11px] font-ui uppercase tracking-[0.2em] py-1.5 px-4 text-center border-b border-[#2A2823]">
-        <span>{settings.announcementBarText}</span>
-      </div>
+      {/* Top strip reserved exclusively for the next upcoming workshop; hidden when none scheduled */}
+      {nextWorkshop && (
+        <div className="bg-[var(--rca-deep-ink)] text-[#F8F5EF] text-[10px] sm:text-[11px] font-ui tracking-[0.14em] py-1.5 px-4 text-center border-b border-[#2E4A43]">
+          <Link
+            href={`/workshops?event=${encodeURIComponent(nextWorkshop.id)}`}
+            className="inline-flex flex-wrap items-center justify-center gap-x-2 gap-y-0.5 hover:text-[#B8DFD5] transition-colors"
+          >
+            <span className="uppercase text-[#E4948F] font-semibold">{t('nav_upcoming_workshop')}</span>
+            <span aria-hidden="true">·</span>
+            <span translate="no">{nextWorkshop.title}</span>
+            <span aria-hidden="true">·</span>
+            <span className="opacity-85">{nextWorkshop.date}</span>
+            <span aria-hidden="true">·</span>
+            <span className="underline underline-offset-4">{t('nav_view_dates')} →</span>
+          </Link>
+        </div>
+      )}
 
-      <div className="rca-container flex h-16 sm:h-20 items-center justify-between gap-2 sm:gap-4">
-        <Link href="/" className="group flex items-center gap-2.5 sm:gap-3 min-w-0 flex-1 lg:flex-initial lg:shrink-0">
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img
-            src={resolveMediaUrl(settings.brandLogoUrl) || '/images/rca-logo-crest.svg'}
-            alt={`${settings.brandName} crest`}
-            className="h-9 w-9 sm:h-10 sm:w-10 object-cover rounded-sm border border-[var(--rca-gold)]/50 shadow-xs shrink-0"
-          />
-          <span className="flex flex-col min-w-0">
-            <span className="font-display text-base sm:text-xl lg:text-2xl tracking-[0.03em] text-[var(--rca-ink)] truncate">
-              {settings.brandName}
-            </span>
-            <span className="font-ui text-[8px] sm:text-[10px] uppercase tracking-[0.2em] text-[var(--rca-gold-text)] truncate">
-              {settings.brandTagline}
-            </span>
-          </span>
+      <div className="rca-container flex h-16 sm:h-20 items-center justify-between gap-3 sm:gap-4">
+        <Link
+          href="/"
+          aria-label={brandName}
+          className="group flex items-center gap-2.5 shrink-0 min-w-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--rca-gold)] rounded-sm"
+        >
+          {brandLogo.isCustom ? (
+            <>
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={brandLogo.lightSrc}
+                alt={brandName}
+                className="h-9 sm:h-10 md:h-11 w-auto max-w-[160px] object-contain shrink-0"
+              />
+              <span className="flex flex-col min-w-0">
+                <span translate="no" className="font-display italic text-base sm:text-xl tracking-[0.02em] text-[var(--rca-ink)] truncate">
+                  {brandName}
+                </span>
+                {settings.brandTagline && (
+                  <span className="hidden sm:block font-ui text-[9px] uppercase tracking-[0.2em] text-[var(--rca-gold-text)] truncate">
+                    {settings.brandTagline}
+                  </span>
+                )}
+              </span>
+            </>
+          ) : (
+            <>
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={brandLogo.lightSrc}
+                alt={brandName}
+                width={800}
+                height={439}
+                className="rca-logo-for-light h-10 sm:h-11 md:h-12 w-auto object-contain shrink-0"
+              />
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={brandLogo.darkSrc}
+                alt={brandName}
+                width={800}
+                height={439}
+                className="rca-logo-for-dark h-10 sm:h-11 md:h-12 w-auto object-contain shrink-0"
+              />
+            </>
+          )}
         </Link>
 
         {/* Desktop Navigation — spacious museum links; account/pay actions live inside Profile dropdown */}
-        <nav aria-label="Primary" className="hidden lg:flex items-center gap-6">
+        <nav aria-label="Primary" className="hidden lg:flex items-center gap-4 xl:gap-6">
           <div
             className="relative"
             onMouseEnter={() => setOpenMenu('collections')}
@@ -97,7 +146,7 @@ export function Header({ groups, themes, settings }: HeaderProps) {
                   : 'text-[var(--rca-ink-secondary)] hover:text-[var(--rca-ink)]'
               }`}
             >
-              <span>Artworks</span>
+              <span>{t('nav_artworks')}</span>
               <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
             </Link>
 
@@ -156,7 +205,7 @@ export function Header({ groups, themes, settings }: HeaderProps) {
                   : 'text-[var(--rca-ink-secondary)] hover:text-[var(--rca-ink)]'
               }`}
             >
-              <span>Custom Artworks</span>
+              <span>{t('nav_custom_art')}</span>
               <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
             </Link>
 
@@ -191,7 +240,17 @@ export function Header({ groups, themes, settings }: HeaderProps) {
                 : 'text-[var(--rca-ink-secondary)] hover:text-[var(--rca-ink)]'
             }`}
           >
-            Workshops
+            {t('nav_workshops')}
+          </Link>
+          <Link
+            href="/collaborations"
+            className={`font-ui text-[11px] uppercase tracking-[0.16em] transition-colors whitespace-nowrap ${
+              pathname?.startsWith('/collaborations')
+                ? 'text-[var(--rca-gold-text)] underline decoration-[var(--rca-gold)] underline-offset-8'
+                : 'text-[var(--rca-ink-secondary)] hover:text-[var(--rca-ink)]'
+            }`}
+          >
+            {t('nav_collaborations')}
           </Link>
           <Link
             href="/journal"
@@ -201,7 +260,7 @@ export function Header({ groups, themes, settings }: HeaderProps) {
                 : 'text-[var(--rca-ink-secondary)] hover:text-[var(--rca-ink)]'
             }`}
           >
-            Journal
+            {t('nav_journal')}
           </Link>
           <Link
             href="/about"
@@ -211,7 +270,7 @@ export function Header({ groups, themes, settings }: HeaderProps) {
                 : 'text-[var(--rca-ink-secondary)] hover:text-[var(--rca-ink)]'
             }`}
           >
-            About
+            {t('nav_about')}
           </Link>
           <Link
             href="/contact"
@@ -221,17 +280,20 @@ export function Header({ groups, themes, settings }: HeaderProps) {
                 : 'text-[var(--rca-ink-secondary)] hover:text-[var(--rca-ink)]'
             }`}
           >
-            Contact
+            {t('nav_contact')}
           </Link>
         </nav>
 
-        <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          <div className="hidden sm:block">
+            <LanguageSwitcher compact />
+          </div>
           <ThemeToggleButton />
           <Link
             href="/order-request"
-            className="hidden sm:inline-flex rca-btn-secondary rounded-full px-4 py-1.5 text-[11px] whitespace-nowrap"
+            className="hidden lg:inline-flex rca-btn-secondary rounded-full px-4 py-1.5 text-[11px] whitespace-nowrap"
           >
-            Enquire
+            {t('nav_enquire')}
           </Link>
           <div>
             <GoogleSignInButton compact />
@@ -255,8 +317,9 @@ export function Header({ groups, themes, settings }: HeaderProps) {
           className="lg:hidden border-t border-[var(--rca-border)] bg-[var(--rca-card)] px-5 py-5 space-y-5 max-h-[82vh] overflow-y-auto shadow-xl"
         >
           <div className="space-y-3 border-b border-[var(--rca-border)] pb-4">
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <GoogleSignInButton />
+              <LanguageSwitcher />
             </div>
             <div className="grid grid-cols-3 gap-2">
               <Link
@@ -291,13 +354,16 @@ export function Header({ groups, themes, settings }: HeaderProps) {
               Artworks
             </Link>
             <Link href="/custom-artworks" onClick={() => setMobileOpen(false)} className="font-ui text-xs uppercase tracking-[0.14em] py-1">
-              Custom Artworks
+              {t('nav_custom_art')}
             </Link>
             <Link href="/workshops" onClick={() => setMobileOpen(false)} className="font-ui text-xs uppercase tracking-[0.14em] py-1">
-              Workshops
+              {t('nav_workshops')}
+            </Link>
+            <Link href="/collaborations" onClick={() => setMobileOpen(false)} className="font-ui text-xs uppercase tracking-[0.14em] py-1">
+              {t('nav_collaborations')}
             </Link>
             <Link href="/journal" onClick={() => setMobileOpen(false)} className="font-ui text-xs uppercase tracking-[0.14em] py-1">
-              Journal
+              {t('nav_journal')}
             </Link>
             <Link href="/about" onClick={() => setMobileOpen(false)} className="font-ui text-xs uppercase tracking-[0.14em] py-1">
               About Richa

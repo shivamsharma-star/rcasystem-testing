@@ -51,6 +51,18 @@ export async function POST(request: Request) {
 
     const created = await createEnquiry({
       ...parsed.data,
+      enquiryMode: parsed.data.enquiryMode || 'full',
+      country: parsed.data.country || 'India',
+      instagramId: parsed.data.instagramId || '',
+      whatsappNumber: parsed.data.whatsappNumber || '',
+      deliveryName: parsed.data.deliveryName || authoritativeName,
+      deliveryAddress: parsed.data.deliveryAddress || '',
+      pincode: parsed.data.pincode || '',
+      city: parsed.data.city || '',
+      state: parsed.data.state || '',
+      deliveryPhone: parsed.data.deliveryPhone || parsed.data.whatsappNumber || '',
+      customizationNotes: parsed.data.customizationNotes || '',
+      expectedDeliveryDate: parsed.data.expectedDeliveryDate || '',
       customerName: authoritativeName,
       email: authoritativeEmail,
       userId: signedInUser.uid,
@@ -58,14 +70,18 @@ export async function POST(request: Request) {
 
     await updateUserSelfProfile(signedInUser.uid, {
       displayName: authoritativeName,
-      whatsappNumber: parsed.data.whatsappNumber,
-      instagramId: parsed.data.instagramId,
-      defaultAddress: {
-        deliveryAddress: parsed.data.deliveryAddress,
-        pincode: parsed.data.pincode,
-        city: parsed.data.city,
-        state: parsed.data.state,
-      },
+      ...(parsed.data.whatsappNumber ? { whatsappNumber: parsed.data.whatsappNumber } : {}),
+      ...(parsed.data.instagramId ? { instagramId: parsed.data.instagramId } : {}),
+      ...(parsed.data.deliveryAddress
+        ? {
+            defaultAddress: {
+              deliveryAddress: parsed.data.deliveryAddress,
+              pincode: parsed.data.pincode || '',
+              city: parsed.data.city || '',
+              state: parsed.data.state || '',
+            },
+          }
+        : {}),
     });
 
     const settings = await getSiteSettings();

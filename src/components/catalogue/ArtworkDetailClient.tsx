@@ -3,7 +3,7 @@
 import React, { useMemo, useState } from 'react';
 import Link from 'next/link';
 import Image from 'next/image';
-import { ChevronRight, Maximize2, X } from 'lucide-react';
+import { ChevronDown, ChevronRight, Maximize2, MessageCircle, X } from 'lucide-react';
 import type {
   ArtworkRecord,
   GroupRecord,
@@ -24,6 +24,13 @@ interface ArtworkDetailClientProps {
   sizes: MasterSize[];
   relatedArtworks: ArtworkRecord[];
   themesMap: Record<string, ThemeRecord>;
+  whatsappNumber?: string;
+}
+
+function isValidInchSize(raw?: string | null): boolean {
+  if (!raw) return false;
+  if (/\b(tbd|tba|pending|to be confirmed)\b/i.test(raw)) return false;
+  return /\d/.test(raw);
 }
 
 export function ArtworkDetailClient({
@@ -34,25 +41,46 @@ export function ArtworkDetailClient({
   sizes,
   relatedArtworks,
   themesMap,
+  whatsappNumber = '918660693683',
 }: ArtworkDetailClientProps) {
   const [activeMediaIdx, setActiveMediaIdx] = useState(0);
   const [zoomOpen, setZoomOpen] = useState(false);
-  const [selectedVariantId, setSelectedVariantId] = useState<string>(
-    artwork.variants[0]?.id || 'custom'
-  );
 
   const sizeMap = useMemo(() => new Map(sizes.map((s) => [s.id, s])), [sizes]);
-  const selectedVariant = artwork.variants.find((v) => v.id === selectedVariantId);
-  const activeMedia = artwork.media[activeMediaIdx] || artwork.media[0];
 
-  const resolveVariantSizeLabel = (variantId?: string) => {
-    const v = artwork.variants.find((item) => item.id === variantId);
-    if (!v) return 'Custom / To be confirmed with studio';
-    if (v.sizeInches) return `${v.name} (${v.sizeInches})`;
-    const master = v.sizeId ? sizeMap.get(v.sizeId) : undefined;
-    if (master?.dimensionsInches) return `${v.name} (${master.dimensionsInches})`;
-    return `${v.name} (Inches TBD with studio)`;
-  };
+  // Only show valid inch sizes (filter out TBD placeholders)
+  const validVariants = useMemo(
+    () =>
+      artwork.variants
+        .map((v) => {
+          const master = v.sizeId ? sizeMap.get(v.sizeId) : undefined;
+          const dim = isValidInchSize(v.sizeInches)
+            ? v.sizeInches!
+            : isValidInchSize(master?.dimensionsInches)
+            ? master!.dimensionsInches!
+            : null;
+          return dim ? { variant: v, sizeInches: dim } : null;
+        })
+        .filter((item): item is NonNullable<typeof item> => Boolean(item)),
+    [artwork.variants, sizeMap]
+  );
+
+  const [selectedVariantId, setSelectedVariantId] = useState<string>(
+    validVariants[0]?.variant.id || 'custom'
+  );
+
+  const selectedEntry = validVariants.find((e) => e.variant.id === selectedVariantId);
+  const selectedVariant =
+    selectedEntry?.variant ||
+    (selectedVariantId !== 'custom' ? artwork.variants.find((v) => v.id === selectedVariantId) : undefined);
+  const activeMedia = artwork.media[activeMediaIdx] || artwork.media[0];
+  const selectedSizeClean = selectedEntry
+    ? selectedEntry.sizeInches.replace(/\s*\(?\s*inches\s*\)?/gi, '').replace(/\s*\bin\b\.?/gi, '').trim()
+    : '';
+
+  const whatsappMessage = selectedSizeClean
+    ? `Hi RCA, I'm interested in ${artwork.name}, ${selectedSizeClean} inches. Could you share the price and customisation options?`
+    : `Hi RCA, I'm interested in ${artwork.name}. Could you share the price and customisation options?`;
 
   const enquireHref = `/order-request?artwork=${encodeURIComponent(
     artwork.slug
@@ -132,12 +160,6 @@ export function ArtworkDetailClient({
                   <span>Zoom</span>
                 </button>
               )}
-
-              {activeMedia && (
-                <span className="absolute left-4 top-4 rounded-md border border-[var(--rca-border)] bg-[var(--rca-card)]/90 px-3 py-1 font-ui text-[10px] uppercase tracking-[0.16em] text-[var(--rca-ink)] backdrop-blur-sm">
-                  {kindLabel[activeMedia.kind] || 'Gallery View'}
-                </span>
-              )}
             </div>
 
             {artwork.media.length > 1 && (
@@ -180,34 +202,24 @@ export function ArtworkDetailClient({
             )}
           </div>
 
-          {/* Right: Collector Details & Variant Selector (Sticky 40% Panel) */}
+          {/* Right: Purchase & Details Panel (Sticky 40% Panel) */}
           <div className="lg:col-span-5 lg:sticky lg:top-28 space-y-6">
             <div>
-              <div className="flex flex-wrap items-center gap-2 mb-2.5">
-                {theme && (
-                  <span className="font-ui text-xs uppercase tracking-[0.2em] text-[var(--rca-gold-text)]">
-                    {theme.name}
-                    {(subtype?.name || artwork.subtypeName)
-                      ? ` • ${subtype?.name || artwork.subtypeName}`
-                      : ''}
-                  </span>
-                )}
-                {group && !theme && (
-                  <span className="font-ui text-xs uppercase tracking-[0.2em] text-[var(--rca-gold-text)]">
-                    {group.name}
-                  </span>
-                )}
-              </div>
               <div className="flex items-start justify-between gap-3">
-                <h1 className="font-display text-3xl sm:text-4xl lg:text-5xl text-[var(--rca-ink)] leading-tight">
+                <h1 translate="no" className="font-display italic text-3xl sm:text-4xl lg:text-5xl text-[var(--rca-ink)] leading-tight">
                   {artwork.name}
                 </h1>
                 {artwork.status !== 'coming_soon' && (
                   <FavoriteButton artworkId={artwork.id} className="mt-1 shrink-0 h-10 w-10" />
                 )}
               </div>
+              {(subtype?.name || artwork.subtypeName) && (
+                <p className="mt-1.5 font-ui text-xs uppercase tracking-[0.16em] text-[var(--rca-gold-text)]">
+                  {subtype?.name || artwork.subtypeName}
+                </p>
+              )}
               {artwork.variationLabel && artwork.variationLabel !== (subtype?.name || artwork.subtypeName) && (
-                <p className="mt-2 font-ui text-xs uppercase tracking-[0.16em] text-[var(--rca-ink-muted)]">
+                <p className="mt-1 font-ui text-xs uppercase tracking-[0.16em] text-[var(--rca-ink-muted)]">
                   {artwork.variationLabel}
                 </p>
               )}
@@ -216,21 +228,18 @@ export function ArtworkDetailClient({
             <div className="border-y border-[var(--rca-border)] py-4 flex items-center justify-between">
               <div>
                 <p className="font-ui text-[11px] uppercase tracking-[0.16em] text-[var(--rca-ink-muted)]">
-                  Valuation
+                  Price
                 </p>
                 <p className="mt-0.5 text-base font-medium text-[var(--rca-ink)]">
                   {artwork.showPrice && selectedVariant?.priceInr != null
                     ? `₹${selectedVariant.priceInr.toLocaleString('en-IN')}`
-                    : 'Available on Studio Enquiry'}
+                    : 'Price on request'}
                 </p>
               </div>
               <div className="text-right">
-                <p className="font-ui text-[11px] uppercase tracking-[0.16em] text-[var(--rca-ink-muted)]">
-                  Availability
-                </p>
-                <p className="mt-0.5 text-sm text-[var(--rca-ink)] capitalize">
-                  {(selectedVariant?.availability || 'made_to_order').replace(/_/g, ' ')}
-                </p>
+                <span className="inline-block rounded-full bg-[var(--rca-gold-tint)] px-3 py-1 font-ui text-[11px] text-[var(--rca-gold-text)]">
+                  Handcrafted for you
+                </span>
               </div>
             </div>
 
@@ -238,87 +247,42 @@ export function ArtworkDetailClient({
               {artwork.essay || artwork.shortDescription}
             </p>
 
-            {/* Size / Variant Selector Pills (INCHES ONLY) */}
+            {/* Size Selector Pills (valid inch sizes only + optional custom size) */}
             <div className="space-y-3">
-              <div className="flex items-center justify-between">
-                <span className="font-ui text-xs uppercase tracking-[0.16em] text-[var(--rca-ink)]">
-                  Dimensions (Inches Only)
-                </span>
-                <span className="text-[11px] text-[var(--rca-ink-muted)]">
-                  No cm / mm / px
-                </span>
-              </div>
+              <span className="font-ui text-xs uppercase tracking-[0.16em] text-[var(--rca-ink)] block">
+                Size (Inches)
+              </span>
               <div className="flex flex-wrap gap-2.5">
-                {artwork.variants.map((v) => {
-                  const isActive = selectedVariantId === v.id;
-                  const label = resolveVariantSizeLabel(v.id);
+                {validVariants.map(({ variant, sizeInches }) => {
+                  const isActive = selectedVariantId === variant.id;
                   return (
                     <button
-                      key={v.id}
+                      key={variant.id}
                       type="button"
-                      onClick={() => setSelectedVariantId(v.id)}
-                      className={`rounded-lg border px-4 py-2.5 text-xs font-medium transition-all ${
+                      onClick={() => setSelectedVariantId(variant.id)}
+                      className={`min-h-[44px] rounded-lg border px-4 py-2 text-xs font-medium transition-all ${
                         isActive
                           ? 'border-[var(--rca-cta-border)] bg-[var(--rca-cta-bg)] text-[var(--rca-cta-text)] shadow-xs'
                           : 'border-[var(--rca-border-strong)] bg-white text-[var(--rca-ink)] hover:border-[var(--rca-gold)]'
                       }`}
                     >
-                      {label}
+                      {sizeInches}
                     </button>
                   );
                 })}
                 <button
                   type="button"
                   onClick={() => setSelectedVariantId('custom')}
-                  className={`rounded-lg border px-4 py-2.5 text-xs font-medium transition-all ${
+                  className={`min-h-[44px] rounded-lg border px-4 py-2 text-xs font-medium transition-all ${
                     selectedVariantId === 'custom'
                       ? 'border-[var(--rca-cta-border)] bg-[var(--rca-cta-bg)] text-[var(--rca-cta-text)] shadow-xs'
                       : 'border-[var(--rca-border-strong)] bg-white text-[var(--rca-ink)] hover:border-[var(--rca-gold)]'
                   }`}
                 >
-                  Custom Size (Inches)
+                  Custom size (inches)
                 </button>
               </div>
             </div>
-
-            <dl className="space-y-3 border-t border-[var(--rca-border)] pt-5 text-sm">
-              {(group || theme || subtype || artwork.subtypeName) && (
-                <div className="grid grid-cols-2 gap-3 pb-2 border-b border-[var(--rca-border)]/60">
-                  {group && (
-                    <div>
-                      <dt className="font-ui text-[10px] uppercase tracking-[0.16em] text-[var(--rca-ink-muted)]">
-                        Catalogue Type
-                      </dt>
-                      <dd className="mt-0.5 text-[var(--rca-ink)] font-medium">{group.name}</dd>
-                    </div>
-                  )}
-                  {(subtype?.name || artwork.subtypeName) && (
-                    <div>
-                      <dt className="font-ui text-[10px] uppercase tracking-[0.16em] text-[var(--rca-ink-muted)]">
-                        Subtype / Edition
-                      </dt>
-                      <dd className="mt-0.5 text-[var(--rca-gold-text)] font-medium">
-                        {subtype?.name || artwork.subtypeName}
-                      </dd>
-                    </div>
-                  )}
-                </div>
-              )}
-              <div>
-                <dt className="font-ui text-[11px] uppercase tracking-[0.16em] text-[var(--rca-ink-muted)]">
-                  Material &amp; Finish
-                </dt>
-                <dd className="mt-1 text-[var(--rca-ink-secondary)]">{artwork.materialFinish}</dd>
-              </div>
-              <div>
-                <dt className="font-ui text-[11px] uppercase tracking-[0.16em] text-[var(--rca-ink-muted)]">
-                  Lead Time &amp; Delivery
-                </dt>
-                <dd className="mt-1 text-[var(--rca-ink-secondary)]">
-                  Standard delivery timeline is 8-10 weeks. Shipping and packaging cost is extra.
-                </dd>
-              </div>
-            </dl>
 
             <div className="pt-2 space-y-3">
               <Link
@@ -330,23 +294,72 @@ export function ArtworkDetailClient({
                     action_type: artwork.defaultAction,
                   })
                 }
-                className="rca-btn-primary rounded-full w-full px-7 py-4 text-xs"
+                className="rca-btn-primary rounded-full w-full px-7 py-3.5 text-xs"
               >
                 {artwork.defaultAction === 'consultation'
-                  ? 'ENQUIRE FOR CONSULTATION'
-                  : 'ENQUIRE ABOUT THIS ARTWORK'}
+                  ? 'Enquire now'
+                  : 'Request to purchase'}
               </Link>
-              <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs">
-                <Link
-                  href={group && theme ? `/collections/${group.slug}/${theme.slug}` : '/artworks'}
-                  className="text-[var(--rca-ink-secondary)] hover:text-[var(--rca-gold-text)] underline underline-offset-4"
-                >
-                  ← Back to {theme ? `${theme.name} Theme` : 'Artworks'}
-                </Link>
-                <span className="text-[var(--rca-ink-muted)]">
-                  Payment link shared after studio confirmation
-                </span>
-              </div>
+              <a
+                href={`https://wa.me/${whatsappNumber}?text=${encodeURIComponent(whatsappMessage)}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={() =>
+                  trackEvent('whatsapp_click', {
+                    context: 'artwork_detail',
+                    artwork_slug: artwork.slug,
+                  })
+                }
+                className="rca-btn-secondary rounded-full w-full px-7 py-3.5 text-xs"
+              >
+                <MessageCircle className="h-4 w-4 text-[var(--rca-gold-text)]" aria-hidden="true" />
+                <span>Enquire on WhatsApp</span>
+              </a>
+            </div>
+
+            {/* Expandable Materials / Care / Shipping Accordions */}
+            <div className="divide-y divide-[var(--rca-border)] border-y border-[var(--rca-border)]">
+              <details className="group py-3" open>
+                <summary className="flex min-h-[44px] cursor-pointer items-center justify-between gap-2 list-none font-ui text-xs uppercase tracking-[0.14em] text-[var(--rca-ink)]">
+                  <span>Materials &amp; Finish</span>
+                  <ChevronDown className="h-4 w-4 text-[var(--rca-gold-text)] transition-transform group-open:rotate-180" />
+                </summary>
+                <p className="pb-2 text-sm text-[var(--rca-ink-secondary)] leading-relaxed">
+                  {artwork.materialFinish}
+                </p>
+              </details>
+              <details className="group py-3">
+                <summary className="flex min-h-[44px] cursor-pointer items-center justify-between gap-2 list-none font-ui text-xs uppercase tracking-[0.14em] text-[var(--rca-ink)]">
+                  <span>Care Instructions</span>
+                  <ChevronDown className="h-4 w-4 text-[var(--rca-gold-text)] transition-transform group-open:rotate-180" />
+                </summary>
+                <p className="pb-2 text-sm text-[var(--rca-ink-secondary)] leading-relaxed">
+                  Wipe gently with a soft dry microfibre cloth. Avoid harsh direct sunlight and abrasive cleaners.
+                </p>
+              </details>
+              <details className="group py-3">
+                <summary className="flex min-h-[44px] cursor-pointer items-center justify-between gap-2 list-none font-ui text-xs uppercase tracking-[0.14em] text-[var(--rca-ink)]">
+                  <span>Shipping &amp; Purchase Terms</span>
+                  <ChevronDown className="h-4 w-4 text-[var(--rca-gold-text)] transition-transform group-open:rotate-180" />
+                </summary>
+                <ul className="pb-2 space-y-1 text-sm text-[var(--rca-ink-secondary)] leading-relaxed">
+                  <li>~8–10 weeks production estimate (not a guaranteed delivery date).</li>
+                  <li>70% advance to confirm, 30% before dispatch.</li>
+                  <li>Crating, packaging, and shipping are extra. Worldwide shipping available.</li>
+                </ul>
+              </details>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs">
+              <Link
+                href={group && theme ? `/collections/${group.slug}/${theme.slug}` : '/artworks'}
+                className="text-[var(--rca-ink-secondary)] hover:text-[var(--rca-gold-text)] underline underline-offset-4"
+              >
+                ← Back to {theme ? theme.name : 'Artworks'}
+              </Link>
+              <span className="text-[var(--rca-ink-muted)]">
+                Payment link shared after confirmation
+              </span>
             </div>
           </div>
         </div>
