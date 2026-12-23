@@ -1,9 +1,9 @@
 'use client';
 
-import { useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 import Script from 'next/script';
 import { useAuth } from './AuthProvider';
-import { googleClientId } from '@/lib/firebase/client';
+import { googleClientId, isGoogleClientIdInvalid } from '@/lib/firebase/client';
 
 declare global {
   interface Window {
@@ -15,9 +15,18 @@ declare global {
             callback: (response: { credential?: string }) => void;
             auto_select?: boolean;
             cancel_on_tap_outside?: boolean;
+            context?: 'signin' | 'signup' | 'use';
+            itp_support?: boolean;
             use_fedcm_for_prompt?: boolean;
           }) => void;
-          prompt: () => void;
+          prompt: (
+            momentListener?: (notification: {
+              isNotDisplayed?: () => boolean;
+              getNotDisplayedReason?: () => string;
+              isSkippedMoment?: () => boolean;
+              getSkippedReason?: () => string;
+            }) => void
+          ) => void;
           cancel: () => void;
         };
       };
@@ -27,11 +36,11 @@ declare global {
 
 export function GoogleOneTap() {
   const { user, loading, isConfigured, signInWithOneTap } = useAuth();
-  const promptedRef = useRef(false);
+  const initializedRef = useRef(false);
 
-  const initOneTap = () => {
+  const initOneTap = useCallback(() => {
     if (
-      promptedRef.current ||
+      initializedRef.current ||
       loading ||
       user ||
       !isConfigured ||
@@ -41,7 +50,6 @@ export function GoogleOneTap() {
       return;
     }
 
-    promptedRef.current = true;
     try {
       window.google.accounts.id.initialize({
         client_id: googleClientId,
@@ -56,15 +64,36 @@ export function GoogleOneTap() {
         },
         auto_select: false,
         cancel_on_tap_outside: true,
-        use_fedcm_for_prompt: true,
+        context: 'signin',
+        itp_support: true,
+        use_fedcm_for_prompt: false,
       });
-      window.google.accounts.id.prompt();
-    } catch {
-      // Fail quietly if browser blocks third-party FedCM/GSI in headless/sandbox environments
+      initializedRef.current = true;
+      window.google.accounts.id.prompt((notification) => {
+        if (notification.isNotDisplayed?.()) {
+          console.info(
+            '[GoogleOneTap] Not displayed:',
+            notification.getNotDisplayedReason?.()
+          );
+        } else if (notification.isSkippedMoment?.()) {
+          console.info(
+            '[GoogleOneTap] Skipped:',
+            notification.getSkippedReason?.()
+          );
+        }
+      });
+    } catch (err) {
+      console.warn('[GoogleOneTap] Initialization error:', err);
     }
-  };
+  }, [loading, user, isConfigured, signInWithOneTap]);
 
   useEffect(() => {
+    if (isGoogleClientIdInvalid) {
+      console.warn(
+        '[GoogleOneTap] NEXT_PUBLIC_GOOGLE_CLIENT_ID is invalid (must end with .apps.googleusercontent.com, not a Firebase API key).'
+      );
+      return;
+    }
     if (!loading && !user && isConfigured && googleClientId && window.google?.accounts?.id) {
       initOneTap();
     }
@@ -75,8 +104,7 @@ export function GoogleOneTap() {
         // ignore cleanup error
       }
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [loading, user, isConfigured]);
+  }, [loading, user, isConfigured, initOneTap]);
 
   if (!isConfigured || !googleClientId || user) {
     return null;

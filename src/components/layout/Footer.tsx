@@ -250,6 +250,17 @@ export function Footer({ settings }: { settings: SiteSettingsHome }) {
       <div className="border-t border-[#2E4A43] bg-[#162A25] pt-5 pb-20 sm:pb-5">
         <div className="rca-container flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-[#C2D1CC] sm:pr-24">
           <p>© {new Date().getFullYear()} <span translate="no">{brandName}</span>. All rights reserved.</p>
+          <p className="text-center">
+            Developed by{' '}
+            <a
+              href="https://softmax.in"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-white underline decoration-[#486B62] underline-offset-4 hover:text-[#B8DFD5] transition-colors"
+            >
+              Softmax.in
+            </a>
+          </p>
           <p>{t('footer_worldwide_shipping')}</p>
         </div>
       </div>

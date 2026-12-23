@@ -13,6 +13,7 @@ import {
   X,
 } from 'lucide-react';
 import { resolveMediaUrl } from '@/lib/mediaUrl';
+import { DEFAULT_CUSTOM_ARTWORK_CARDS } from '@/lib/customArtworkDefaults';
 import { CloudMediaPickerModal } from './CloudMediaPickerModal';
 import type {
   ArtworkMediaItem,
@@ -72,9 +73,20 @@ interface AdminCatalogueSectionProps {
   onDeleteSubtype: (id: string) => Promise<void>;
   onSaveCustomCategory: (cat: CustomCategoryRecord) => Promise<void>;
   onDeleteCustomCategory: (id: string) => Promise<void>;
+  useHardcodedCustomArtworks?: boolean;
+  onToggleHardcodedCustomArtworks?: (enabled: boolean) => void | Promise<void>;
+  useHardcodedCatalogue?: boolean;
+  onToggleHardcodedCatalogue?: (enabled: boolean) => void | Promise<void>;
   onSizesChange: (sizes: MasterSize[]) => void;
   onNotify: (msg: string) => void;
   onError: (msg: string) => void;
+  onRequestConfirm?: (opts: {
+    title: string;
+    message: string;
+    confirmLabel?: string;
+    tone?: 'default' | 'danger';
+    onConfirm: () => Promise<void>;
+  }) => void;
 }
 
 type _UnusedCatalogueSubTab = CatalogueSubTab;
@@ -131,10 +143,28 @@ export function AdminCatalogueSection({
   onDeleteSubtype,
   onSaveCustomCategory,
   onDeleteCustomCategory,
+  useHardcodedCustomArtworks = false,
+  onToggleHardcodedCustomArtworks,
+  useHardcodedCatalogue = false,
+  onToggleHardcodedCatalogue,
   onSizesChange,
   onNotify,
   onError,
+  onRequestConfirm,
 }: AdminCatalogueSectionProps) {
+  const askConfirm = (opts: {
+    title: string;
+    message: string;
+    confirmLabel?: string;
+    tone?: 'default' | 'danger';
+    onConfirm: () => Promise<void>;
+  }) => {
+    if (onRequestConfirm) {
+      onRequestConfirm(opts);
+    } else if (typeof window === 'undefined' || window.confirm(`${opts.title}\n\n${opts.message}`)) {
+      void opts.onConfirm();
+    }
+  };
   const [subTab, setSubTab] = useState<CatalogueSubTab>('artworks');
   const [artworkQuery, setArtworkQuery] = useState('');
   const [editingArtwork, setEditingArtwork] = useState<ArtworkRecord | null>(null);
@@ -147,9 +177,9 @@ export function AdminCatalogueSection({
   const [highlightsText, setHighlightsText] = useState('');
   const [uploadingMedia, setUploadingMedia] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [cloudPickerTarget, setCloudPickerTarget] = useState<'artwork' | 'theme' | 'custom_cat' | null>(
-    null
-  );
+  const [cloudPickerTarget, setCloudPickerTarget] = useState<
+    'artwork' | 'group' | 'theme' | 'subtype' | 'custom_cat' | null
+  >(null);
 
   useEffect(() => {
     if (cloudPickerTarget !== null) {
@@ -168,6 +198,12 @@ export function AdminCatalogueSection({
       onEnsureParts?.(['groups', 'themes']);
     }
   }, [editingSubtype, onEnsureParts]);
+
+  useEffect(() => {
+    if (editingCustomCat) {
+      onEnsureParts?.(['groups']);
+    }
+  }, [editingCustomCat, onEnsureParts]);
 
   // AI disabled in admin catalogue (commented out per request)
   // const [aiOpen, setAiOpen] = useState(false);
@@ -194,6 +230,51 @@ export function AdminCatalogueSection({
 
   return (
     <div className="space-y-6">
+      {/* Catalogue Data Source Toggle (Default = Firebase/Firestore) */}
+      {onToggleHardcodedCatalogue && (
+        <div className="rounded-2xl border border-[var(--rca-gold)]/50 bg-[var(--rca-gold-tint)]/35 p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="space-y-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-ui text-[10px] uppercase tracking-[0.16em] rounded-full border border-[var(--rca-gold)] bg-[var(--rca-card)] px-2.5 py-0.5 text-[var(--rca-gold-text)] font-semibold">
+                {useHardcodedCatalogue
+                  ? 'Hardcoded Mode ON · Built-in Seed Data'
+                  : 'Firebase Mode Active (Default)'}
+              </span>
+              <p className="font-display text-xl text-[var(--rca-ink)]">
+                Catalogue Data Source (Artworks, Types, Series, Subtypes &amp; Commissions)
+              </p>
+            </div>
+            <p className="text-xs text-[var(--rca-ink-secondary)] max-w-2xl">
+              {useHardcodedCatalogue
+                ? 'Hardcoded Mode is ON: Public website shows built-in default catalogue data (0 extra DB reads). All your saved Firebase records below remain preserved.'
+                : 'Firebase Mode is ON (default): Public website displays your live saved Artworks, Catalogue Types, Series, Subtypes, Sizes, and Commission Categories directly from Firebase/Firestore.'}
+            </p>
+          </div>
+          <div className="flex items-center gap-3 shrink-0">
+            <button
+              type="button"
+              role="switch"
+              aria-checked={useHardcodedCatalogue}
+              onClick={() => onToggleHardcodedCatalogue(!useHardcodedCatalogue)}
+              className={`relative inline-flex h-7 w-13 items-center rounded-full border transition-colors ${
+                useHardcodedCatalogue
+                  ? 'border-emerald-600 bg-emerald-600'
+                  : 'border-[var(--rca-border-strong)] bg-[var(--rca-surface-muted)]'
+              }`}
+            >
+              <span
+                className={`inline-block h-5 w-5 transform rounded-full bg-white shadow transition-transform ${
+                  useHardcodedCatalogue ? 'translate-x-7' : 'translate-x-1'
+                }`}
+              />
+            </button>
+            <span className="font-ui text-[11px] uppercase tracking-[0.12em] font-medium">
+              {useHardcodedCatalogue ? 'Hardcoded' : 'Firebase'}
+            </span>
+          </div>
+        </div>
+      )}
+
       {/* Sub-navigation for Full Runtime Catalogue Management */}
       <div className="flex flex-wrap gap-2 border-b border-[var(--rca-border)] pb-3">
         {(
@@ -202,7 +283,7 @@ export function AdminCatalogueSection({
             ['groups', `Catalogue Types (${groups.length})`],
             ['themes', `Series / Themes (${themes.length})`],
             ['subtypes', `Subtypes / Editions (${subtypes.length})`],
-            ['custom_categories', `Installations & Bespoke (${customCategories.length})`],
+            ['custom_categories', `Custom Artworks & Commissions (${customCategories.length})`],
             ['sizes', `Master Sizes (${sizes.length})`],
           ] as const
         ).map(([id, label]) => (
@@ -356,13 +437,22 @@ export function AdminCatalogueSection({
                   </button>
                   <select
                     value={art.status}
-                    onChange={async (e) => {
-                      try {
-                        await onSaveArtwork({ ...art, status: e.target.value as EntityStatus });
-                        onNotify(`Status updated for ${art.name}`);
-                      } catch (err: unknown) {
-                        onError(err instanceof Error ? err.message : 'Unable to update status');
-                      }
+                    onChange={(e) => {
+                      const nextStatus = e.target.value as EntityStatus;
+                      if (nextStatus === art.status) return;
+                      askConfirm({
+                        title: `Update Artwork Status?`,
+                        message: `Change status of "${art.name}" from "${art.status}" to "${nextStatus}"?`,
+                        confirmLabel: 'Confirm & Save',
+                        onConfirm: async () => {
+                          try {
+                            await onSaveArtwork({ ...art, status: nextStatus });
+                            onNotify(`Status updated for ${art.name}`);
+                          } catch (err: unknown) {
+                            onError(err instanceof Error ? err.message : 'Unable to update status');
+                          }
+                        },
+                      });
                     }}
                     className="border border-[var(--rca-border-strong)] px-2.5 py-1.5"
                   >
@@ -374,14 +464,22 @@ export function AdminCatalogueSection({
                   </select>
                   <button
                     type="button"
-                    onClick={async () => {
-                      try {
-                        await onDeleteArtwork(art.id);
-                        onNotify(`Deleted artwork "${art.name}".`);
-                      } catch (err: unknown) {
-                        onError(err instanceof Error ? err.message : 'Unable to delete artwork');
-                      }
-                    }}
+                    onClick={() =>
+                      askConfirm({
+                        title: `Delete Artwork "${art.name}"?`,
+                        message: `This will permanently delete "${art.name}". Are you sure?`,
+                        confirmLabel: 'Yes, Delete',
+                        tone: 'danger',
+                        onConfirm: async () => {
+                          try {
+                            await onDeleteArtwork(art.id);
+                            onNotify(`Deleted artwork "${art.name}".`);
+                          } catch (err: unknown) {
+                            onError(err instanceof Error ? err.message : 'Unable to delete artwork');
+                          }
+                        },
+                      })
+                    }
                     aria-label={`Delete ${art.name}`}
                     className="border border-red-200 p-1.5 text-[var(--rca-danger)] hover:bg-red-50"
                   >
@@ -429,28 +527,54 @@ export function AdminCatalogueSection({
             </button>
           </div>
 
+          <div className="rounded-xl border border-[var(--rca-gold)]/40 bg-[var(--rca-gold-tint)]/30 px-4 py-2.5 text-xs flex flex-wrap items-center justify-between gap-2">
+            <span className="text-[var(--rca-ink-secondary)]">
+              Looking for <strong>Artistic Flooring</strong>, <strong>Custom Paintings</strong>, <strong>Custom Objects / Sculptural</strong>, <strong>Bespoke Furniture</strong>, or <strong>Site-Specific Installations</strong>? They are managed under Commission Categories.
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                setSubTab('custom_categories');
+                onSubTabChange?.('custom_categories');
+              }}
+              className="font-ui text-[10px] uppercase tracking-[0.12em] underline text-[var(--rca-gold-text)] shrink-0"
+            >
+              Open Custom Artworks &amp; Commissions →
+            </button>
+          </div>
+
           <div className="divide-y divide-[var(--rca-border)]">
             {groups.map((grp) => (
               <div
                 key={grp.id}
                 className="py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
               >
-                <div className="space-y-1">
-                  <div className="flex items-center gap-2">
-                    <span className="font-display text-xl text-[var(--rca-ink)]">{grp.name}</span>
-                    <span
-                      className={`border px-2 py-0.5 text-[10px] uppercase font-ui ${
-                        STATUS_BADGE[grp.status] || STATUS_BADGE.draft
-                      }`}
-                    >
-                      {grp.status}
-                    </span>
-                    <span className="text-[10px] font-ui uppercase text-[var(--rca-gold-text)] border border-[var(--rca-border)] px-2 py-0.5">
-                      {grp.defaultAction}
-                    </span>
+                <div className="flex items-start gap-3 min-w-0">
+                  {grp.heroImage && (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img
+                      src={resolveMediaUrl(grp.heroImage)}
+                      alt={grp.name}
+                      className="h-14 w-20 object-cover border border-[var(--rca-border)] shrink-0 bg-[var(--rca-canvas-warm)]"
+                    />
+                  )}
+                  <div className="space-y-1 min-w-0">
+                    <div className="flex items-center gap-2">
+                      <span className="font-display text-xl text-[var(--rca-ink)]">{grp.name}</span>
+                      <span
+                        className={`border px-2 py-0.5 text-[10px] uppercase font-ui ${
+                          STATUS_BADGE[grp.status] || STATUS_BADGE.draft
+                        }`}
+                      >
+                        {grp.status}
+                      </span>
+                      <span className="text-[10px] font-ui uppercase text-[var(--rca-gold-text)] border border-[var(--rca-border)] px-2 py-0.5">
+                        {grp.defaultAction}
+                      </span>
+                    </div>
+                    <p className="text-[var(--rca-ink-muted)]">/collections/{grp.slug} · Order #{grp.order}</p>
+                    <p className="text-[var(--rca-ink-secondary)] max-w-2xl">{grp.description}</p>
                   </div>
-                  <p className="text-[var(--rca-ink-muted)]">/collections/{grp.slug} · Order #{grp.order}</p>
-                  <p className="text-[var(--rca-ink-secondary)] max-w-2xl">{grp.description}</p>
                 </div>
                 <div className="flex items-center gap-2 shrink-0">
                   <button
@@ -462,14 +586,24 @@ export function AdminCatalogueSection({
                   </button>
                   <button
                     type="button"
-                    onClick={async () => {
-                      try {
-                        await onDeleteGroup(grp.id);
-                        onNotify(`Deleted catalogue type "${grp.name}".`);
-                      } catch (err: unknown) {
-                        onError(err instanceof Error ? err.message : 'Unable to delete catalogue type');
-                      }
-                    }}
+                    onClick={() =>
+                      askConfirm({
+                        title: `Delete Catalogue Type "${grp.name}"?`,
+                        message: `This will permanently delete "${grp.name}". Are you sure?`,
+                        confirmLabel: 'Yes, Delete',
+                        tone: 'danger',
+                        onConfirm: async () => {
+                          try {
+                            await onDeleteGroup(grp.id);
+                            onNotify(`Deleted catalogue type "${grp.name}".`);
+                          } catch (err: unknown) {
+                            onError(
+                              err instanceof Error ? err.message : 'Unable to delete catalogue type'
+                            );
+                          }
+                        },
+                      })
+                    }
                     className="border border-red-200 p-1.5 text-[var(--rca-danger)]"
                     aria-label={`Delete ${grp.name}`}
                   >
@@ -513,6 +647,22 @@ export function AdminCatalogueSection({
             >
               <Plus className="h-3.5 w-3.5" />
               <span>New Subtype</span>
+            </button>
+          </div>
+
+          <div className="rounded-xl border border-[var(--rca-gold)]/40 bg-[var(--rca-gold-tint)]/30 px-4 py-2.5 text-xs flex flex-wrap items-center justify-between gap-2">
+            <span className="text-[var(--rca-ink-secondary)]">
+              Looking for <strong>Artistic Flooring</strong> or other Commission Categories? They are managed in <strong>Custom Artworks &amp; Commissions</strong>, not Subtypes.
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                setSubTab('custom_categories');
+                onSubTabChange?.('custom_categories');
+              }}
+              className="font-ui text-[10px] uppercase tracking-[0.12em] underline text-[var(--rca-gold-text)] shrink-0"
+            >
+              Open Custom Artworks &amp; Commissions →
             </button>
           </div>
 
@@ -563,14 +713,24 @@ export function AdminCatalogueSection({
                     </button>
                     <button
                       type="button"
-                      onClick={async () => {
-                        try {
-                          await onDeleteSubtype(sub.id);
-                          onNotify(`Deleted subtype "${sub.name}".`);
-                        } catch (err: unknown) {
-                          onError(err instanceof Error ? err.message : 'Unable to delete subtype');
-                        }
-                      }}
+                      onClick={() =>
+                        askConfirm({
+                          title: `Delete Subtype "${sub.name}"?`,
+                          message: `This will permanently delete "${sub.name}". Are you sure?`,
+                          confirmLabel: 'Yes, Delete',
+                          tone: 'danger',
+                          onConfirm: async () => {
+                            try {
+                              await onDeleteSubtype(sub.id);
+                              onNotify(`Deleted subtype "${sub.name}".`);
+                            } catch (err: unknown) {
+                              onError(
+                                err instanceof Error ? err.message : 'Unable to delete subtype'
+                              );
+                            }
+                          },
+                        })
+                      }
                       className="border border-red-200 p-1.5 text-[var(--rca-danger)]"
                       aria-label={`Delete ${sub.name}`}
                     >
@@ -662,14 +822,22 @@ export function AdminCatalogueSection({
                   </button>
                   <button
                     type="button"
-                    onClick={async () => {
-                      try {
-                        await onDeleteTheme(th.id);
-                        onNotify(`Deleted series "${th.name}".`);
-                      } catch (err: unknown) {
-                        onError(err instanceof Error ? err.message : 'Unable to delete series');
-                      }
-                    }}
+                    onClick={() =>
+                      askConfirm({
+                        title: `Delete Series "${th.name}"?`,
+                        message: `This will permanently delete "${th.name}". Are you sure?`,
+                        confirmLabel: 'Yes, Delete',
+                        tone: 'danger',
+                        onConfirm: async () => {
+                          try {
+                            await onDeleteTheme(th.id);
+                            onNotify(`Deleted series "${th.name}".`);
+                          } catch (err: unknown) {
+                            onError(err instanceof Error ? err.message : 'Unable to delete series');
+                          }
+                        },
+                      })
+                    }
                     className="border border-red-200 p-1.5 text-[var(--rca-danger)]"
                     aria-label={`Delete ${th.name}`}
                   >
@@ -682,42 +850,120 @@ export function AdminCatalogueSection({
         </div>
       )}
 
-      {/* 4. INSTALLATIONS & BESPOKE ART CUSTOM CATEGORIES */}
+      {/* 4. CUSTOM ARTWORKS, INSTALLATIONS & BESPOKE ART CATEGORIES */}
       {subTab === 'custom_categories' && (
+        <div className="space-y-4">
+          {onToggleHardcodedCustomArtworks && (
+            <div className="rounded-2xl border border-[var(--rca-gold)]/50 bg-[var(--rca-gold-tint)]/35 p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div className="space-y-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-ui text-[10px] uppercase tracking-[0.16em] rounded-full border border-[var(--rca-gold)] bg-[var(--rca-card)] px-2.5 py-0.5 text-[var(--rca-gold-text)] font-semibold">
+                    {useHardcodedCustomArtworks
+                      ? 'Hardcoded Mode ON · Built-in 6 Cards'
+                      : 'Firebase Mode Active (Default)'}
+                  </span>
+                  <p className="font-display text-xl text-[var(--rca-ink)]">
+                    /custom-artworks Commission Disciplines Source
+                  </p>
+                </div>
+                <p className="text-xs text-[var(--rca-ink-secondary)] max-w-2xl">
+                  {useHardcodedCustomArtworks
+                    ? 'Hardcoded Mode is ON: /custom-artworks displays the built-in 6 default cards (Custom Wall Art, Functional Art, Installations, Floral Preservation, Memory Preservation, Bespoke Projects). Your saved Firebase records below remain preserved.'
+                    : 'Firebase Mode is ON (default): /custom-artworks displays your live saved categories from Firebase/Firestore below.'}
+                </p>
+              </div>
+              <div className="flex items-center gap-3 shrink-0">
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={useHardcodedCustomArtworks}
+                  onClick={() => onToggleHardcodedCustomArtworks(!useHardcodedCustomArtworks)}
+                  className={`relative inline-flex h-7 w-13 items-center rounded-full border transition-colors ${
+                    useHardcodedCustomArtworks
+                      ? 'border-emerald-600 bg-emerald-600'
+                      : 'border-[var(--rca-border-strong)] bg-[var(--rca-surface-muted)]'
+                  }`}
+                >
+                  <span
+                    className={`inline-block h-5 w-5 transform rounded-full bg-white shadow transition-transform ${
+                      useHardcodedCustomArtworks ? 'translate-x-7' : 'translate-x-1'
+                    }`}
+                  />
+                </button>
+                <span className="font-ui text-[11px] uppercase tracking-[0.12em] font-medium">
+                  {useHardcodedCustomArtworks ? 'Hardcoded' : 'Firebase'}
+                </span>
+              </div>
+            </div>
+          )}
+
         <div className="border border-[var(--rca-border)] bg-[var(--rca-card)] p-6 space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
               <h2 className="font-display text-2xl text-[var(--rca-ink)]">
-                Installations &amp; Bespoke Categories ({customCategories.length})
+                Custom Artworks &amp; Commission Categories ({customCategories.length})
               </h2>
               <p className="text-xs text-[var(--rca-ink-secondary)]">
-                Edit or add commission categories shown on Installations and Bespoke Art pages (Artistic Flooring, Site-Specific Installations, Tailored Paintings, Sculptural Bar Masks, Custom Furniture, etc.).
+                Edit or add commission cards shown on /custom-artworks, Installations, and Bespoke Art pages (Custom Wall Art, Functional Art, Installations, Floral Preservation, Memory Preservation, Bespoke Projects, etc.).
               </p>
             </div>
-            <button
-              type="button"
-              onClick={() => {
-                const ts = Date.now();
-                const blank: CustomCategoryRecord = {
-                  id: `cat_${ts}`,
-                  groupSlug: 'art-installations',
-                  slug: `commission-category-${String(ts).slice(-4)}`,
-                  title: 'New Commission Category',
-                  subtitle: 'Bespoke Consultation',
-                  description: 'Describe this installation or bespoke category.',
-                  highlights: ['Custom dimensions in inches', 'On-site consultation'],
-                  gallery: [{ url: '/images/gallery-installation.svg', alt: 'Category preview', kind: 'primary' }],
-                  order: customCategories.length + 1,
-                  status: 'live',
-                };
-                setHighlightsText(blank.highlights.join('\n'));
-                setEditingCustomCat(blank);
-              }}
-              className="rca-btn-primary px-4 py-2 text-xs shrink-0"
-            >
-              <Plus className="h-3.5 w-3.5" />
-              <span>New Category</span>
-            </button>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() =>
+                  askConfirm({
+                    title: 'Import 6 Default Custom Artworks Cards?',
+                    message:
+                      'This will save the 6 default /custom-artworks discipline cards (Custom Wall Art, Functional Art, Installations, Floral Preservation, Memory Preservation, Bespoke Projects) into Firebase so you can edit their text, order, links, and images.',
+                    confirmLabel: 'Confirm & Import',
+                    onConfirm: async () => {
+                      setSaving(true);
+                      try {
+                        for (const card of DEFAULT_CUSTOM_ARTWORK_CARDS) {
+                          await onSaveCustomCategory(card);
+                        }
+                        onNotify('Imported 6 default Custom Artworks cards into Firebase.');
+                      } catch (err: unknown) {
+                        onError(
+                          err instanceof Error ? err.message : 'Unable to import default cards'
+                        );
+                      } finally {
+                        setSaving(false);
+                      }
+                    },
+                  })
+                }
+                className="border border-[var(--rca-gold)] bg-[var(--rca-gold-tint)] px-3.5 py-2 font-ui text-[10px] uppercase tracking-[0.12em] text-[var(--rca-gold-text)]"
+              >
+                Load 6 Default Cards
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const ts = Date.now();
+                  const blank: CustomCategoryRecord = {
+                    id: `cat_${ts}`,
+                    groupSlug: 'bespoke-art',
+                    slug: `commission-category-${String(ts).slice(-4)}`,
+                    title: 'New Commission Category',
+                    subtitle: 'Bespoke Consultation',
+                    description: 'Describe this installation or bespoke category.',
+                    highlights: ['Custom dimensions in inches', 'On-site consultation'],
+                    gallery: [{ url: '/images/gallery-installation.svg', alt: 'Category preview', kind: 'primary' }],
+                    exploreHref: '',
+                    showOnCustomPage: true,
+                    order: customCategories.length + 1,
+                    status: 'live',
+                  };
+                  setHighlightsText(blank.highlights.join('\n'));
+                  setEditingCustomCat(blank);
+                }}
+                className="rca-btn-primary px-4 py-2 text-xs shrink-0"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                <span>New Category</span>
+              </button>
+            </div>
           </div>
 
           <div className="divide-y divide-[var(--rca-border)]">
@@ -726,21 +972,40 @@ export function AdminCatalogueSection({
                 key={cat.id}
                 className="py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
               >
-                <div className="space-y-1">
-                  <div className="flex items-center gap-2">
-                    <span className="font-display text-xl text-[var(--rca-ink)]">{cat.title}</span>
-                    <span
-                      className={`border px-2 py-0.5 text-[10px] uppercase font-ui ${
-                        STATUS_BADGE[cat.status] || STATUS_BADGE.draft
-                      }`}
-                    >
-                      {cat.status}
-                    </span>
-                    <span className="text-[10px] font-ui uppercase text-[var(--rca-gold-text)] border border-[var(--rca-border)] px-2 py-0.5">
-                      {cat.groupSlug}
-                    </span>
+                <div className="flex items-start gap-3 min-w-0">
+                  {cat.gallery?.[0]?.url && (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img
+                      src={resolveMediaUrl(cat.gallery[0].url)}
+                      alt={cat.title}
+                      className="h-14 w-20 object-cover border border-[var(--rca-border)] shrink-0 bg-[var(--rca-canvas-warm)]"
+                    />
+                  )}
+                  <div className="space-y-1 min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-display text-xl text-[var(--rca-ink)]">{cat.title}</span>
+                      <span
+                        className={`border px-2 py-0.5 text-[10px] uppercase font-ui ${
+                          STATUS_BADGE[cat.status] || STATUS_BADGE.draft
+                        }`}
+                      >
+                        {cat.status}
+                      </span>
+                      <span className="text-[10px] font-ui uppercase text-[var(--rca-gold-text)] border border-[var(--rca-border)] px-2 py-0.5">
+                        #{cat.order} · {cat.groupSlug}
+                      </span>
+                      {(!cat.gallery?.[0]?.url ||
+                        /^\/images\/gallery-[^/]+\.svg(\?|$)/i.test(cat.gallery[0].url)) && (
+                        <span className="text-[10px] font-ui uppercase text-amber-700 border border-amber-500/40 bg-amber-500/10 px-2 py-0.5">
+                          Placeholder Image — Upload Real Photo
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-[var(--rca-ink-secondary)] max-w-2xl">
+                      {cat.subtitle ? `${cat.subtitle} — ` : ''}
+                      {cat.description}
+                    </p>
                   </div>
-                  <p className="text-[var(--rca-ink-secondary)] max-w-2xl">{cat.description}</p>
                 </div>
                 <div className="flex items-center gap-2 shrink-0">
                   <button
@@ -755,14 +1020,24 @@ export function AdminCatalogueSection({
                   </button>
                   <button
                     type="button"
-                    onClick={async () => {
-                      try {
-                        await onDeleteCustomCategory(cat.id);
-                        onNotify(`Deleted "${cat.title}".`);
-                      } catch (err: unknown) {
-                        onError(err instanceof Error ? err.message : 'Unable to delete category');
-                      }
-                    }}
+                    onClick={() =>
+                      askConfirm({
+                        title: `Delete Category "${cat.title}"?`,
+                        message: `This will permanently delete "${cat.title}". Are you sure?`,
+                        confirmLabel: 'Yes, Delete',
+                        tone: 'danger',
+                        onConfirm: async () => {
+                          try {
+                            await onDeleteCustomCategory(cat.id);
+                            onNotify(`Deleted "${cat.title}".`);
+                          } catch (err: unknown) {
+                            onError(
+                              err instanceof Error ? err.message : 'Unable to delete category'
+                            );
+                          }
+                        },
+                      })
+                    }
                     className="border border-red-200 p-1.5 text-[var(--rca-danger)]"
                     aria-label={`Delete ${cat.title}`}
                   >
@@ -772,6 +1047,7 @@ export function AdminCatalogueSection({
               </div>
             ))}
           </div>
+        </div>
         </div>
       )}
 
@@ -1545,13 +1821,60 @@ export function AdminCatalogueSection({
                   className="w-full border border-[var(--rca-border-strong)] px-3 py-2"
                 />
               </div>
-              <div>
-                <label className="block font-ui uppercase mb-1">Hero Image URL</label>
-                <input
-                  value={editingGroup.heroImage}
-                  onChange={(e) => setEditingGroup({ ...editingGroup, heroImage: e.target.value })}
-                  className="w-full border border-[var(--rca-border-strong)] px-3 py-2"
-                />
+              <div className="sm:col-span-2 space-y-2">
+                <label className="block font-ui uppercase mb-1">Hero Image (URL / Cloud / Upload)</label>
+                <div className="flex flex-wrap gap-2">
+                  <input
+                    value={editingGroup.heroImage}
+                    placeholder="Paste image URL, select from Cloud, or upload"
+                    onChange={(e) => setEditingGroup({ ...editingGroup, heroImage: e.target.value })}
+                    className="flex-1 min-w-[180px] border border-[var(--rca-border-strong)] px-3 py-2"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setCloudPickerTarget('group')}
+                    title="Select hero image from Cloud"
+                    className="inline-flex items-center gap-1 border border-[var(--rca-gold)] bg-[var(--rca-gold-tint)] px-3 py-2 text-[10px] font-ui uppercase text-[var(--rca-gold-text)] shrink-0"
+                  >
+                    <Cloud className="h-3.5 w-3.5" />
+                    <span>Cloud</span>
+                  </button>
+                  <label className="inline-flex items-center gap-1 border border-[var(--rca-border-strong)] px-3 py-2 text-[10px] font-ui uppercase cursor-pointer shrink-0">
+                    {uploadingMedia ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Upload className="h-3.5 w-3.5" />}
+                    <span>{uploadingMedia ? 'Uploading...' : 'Upload'}</span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      className="sr-only"
+                      disabled={uploadingMedia}
+                      onChange={async (e) => {
+                        const f = e.target.files?.[0];
+                        e.target.value = '';
+                        if (!f) return;
+                        setUploadingMedia(true);
+                        try {
+                          const res = await uploadMedia(f, 'catalogue');
+                          setEditingGroup({ ...editingGroup, heroImage: res.url });
+                          onNotify('Type hero image uploaded to Cloud.');
+                        } catch (err: unknown) {
+                          onError(err instanceof Error ? err.message : 'Upload failed');
+                        } finally {
+                          setUploadingMedia(false);
+                        }
+                      }}
+                    />
+                  </label>
+                </div>
+                {editingGroup.heroImage && (
+                  <div className="h-20 w-32 overflow-hidden border border-[var(--rca-border)] bg-[var(--rca-canvas-warm)]">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={resolveMediaUrl(editingGroup.heroImage)}
+                      alt={editingGroup.name || 'Type hero preview'}
+                      className="h-full w-full object-cover"
+                    />
+                  </div>
+                )}
               </div>
             </div>
             <div>
@@ -1680,25 +2003,27 @@ export function AdminCatalogueSection({
                   className="w-full border border-[var(--rca-border-strong)] px-3 py-2"
                 />
               </div>
-              <div>
-                <label className="block font-ui uppercase mb-1">Cover Image</label>
-                <div className="flex gap-1.5">
+              <div className="sm:col-span-2 space-y-2">
+                <label className="block font-ui uppercase mb-1">Cover Image (URL / Cloud / Upload)</label>
+                <div className="flex flex-wrap gap-2">
                   <input
                     value={editingTheme.coverImage}
+                    placeholder="Paste image URL, select from Cloud, or upload"
                     onChange={(e) => setEditingTheme({ ...editingTheme, coverImage: e.target.value })}
-                    className="flex-1 min-w-0 border border-[var(--rca-border-strong)] px-2.5 py-2"
+                    className="flex-1 min-w-[180px] border border-[var(--rca-border-strong)] px-3 py-2"
                   />
                   <button
                     type="button"
                     onClick={() => setCloudPickerTarget('theme')}
                     title="Select cover from Cloud"
-                    className="inline-flex items-center gap-1 border border-[var(--rca-gold)] bg-[var(--rca-gold-tint)] px-2.5 py-2 text-[10px] font-ui uppercase text-[var(--rca-gold-text)]"
+                    className="inline-flex items-center gap-1 border border-[var(--rca-gold)] bg-[var(--rca-gold-tint)] px-3 py-2 text-[10px] font-ui uppercase text-[var(--rca-gold-text)] shrink-0"
                   >
                     <Cloud className="h-3.5 w-3.5" />
                     <span>Cloud</span>
                   </button>
-                  <label className="inline-flex items-center gap-1 border border-[var(--rca-border-strong)] px-2.5 py-2 cursor-pointer">
+                  <label className="inline-flex items-center gap-1 border border-[var(--rca-border-strong)] px-3 py-2 text-[10px] font-ui uppercase cursor-pointer shrink-0">
                     {uploadingMedia ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Upload className="h-3.5 w-3.5" />}
+                    <span>{uploadingMedia ? 'Uploading...' : 'Upload'}</span>
                     <input
                       type="file"
                       accept="image/*"
@@ -1706,6 +2031,7 @@ export function AdminCatalogueSection({
                       disabled={uploadingMedia}
                       onChange={async (e) => {
                         const f = e.target.files?.[0];
+                        e.target.value = '';
                         if (!f) return;
                         setUploadingMedia(true);
                         try {
@@ -1721,6 +2047,16 @@ export function AdminCatalogueSection({
                     />
                   </label>
                 </div>
+                {editingTheme.coverImage && (
+                  <div className="h-20 w-32 overflow-hidden border border-[var(--rca-border)] bg-[var(--rca-canvas-warm)]">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={resolveMediaUrl(editingTheme.coverImage)}
+                      alt={editingTheme.name || 'Series cover preview'}
+                      className="h-full w-full object-cover"
+                    />
+                  </div>
+                )}
               </div>
             </div>
             <div>
@@ -1878,6 +2214,68 @@ export function AdminCatalogueSection({
                   className="w-full border border-[var(--rca-border-strong)] px-3 py-2"
                 />
               </div>
+              <div className="sm:col-span-2 space-y-2">
+                <label className="block font-ui uppercase mb-1">
+                  Subtype Image (Optional · URL / Cloud / Upload)
+                </label>
+                <div className="flex flex-wrap gap-2">
+                  <input
+                    value={editingSubtype.imageUrl || ''}
+                    placeholder="Paste image URL, select from Cloud, or upload"
+                    onChange={(e) =>
+                      setEditingSubtype({
+                        ...editingSubtype,
+                        imageUrl: e.target.value || undefined,
+                      })
+                    }
+                    className="flex-1 min-w-[180px] border border-[var(--rca-border-strong)] px-3 py-2"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setCloudPickerTarget('subtype')}
+                    title="Select subtype image from Cloud"
+                    className="inline-flex items-center gap-1 border border-[var(--rca-gold)] bg-[var(--rca-gold-tint)] px-3 py-2 text-[10px] font-ui uppercase text-[var(--rca-gold-text)] shrink-0"
+                  >
+                    <Cloud className="h-3.5 w-3.5" />
+                    <span>Cloud</span>
+                  </button>
+                  <label className="inline-flex items-center gap-1 border border-[var(--rca-border-strong)] px-3 py-2 text-[10px] font-ui uppercase cursor-pointer shrink-0">
+                    {uploadingMedia ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Upload className="h-3.5 w-3.5" />}
+                    <span>{uploadingMedia ? 'Uploading...' : 'Upload'}</span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      className="sr-only"
+                      disabled={uploadingMedia}
+                      onChange={async (e) => {
+                        const f = e.target.files?.[0];
+                        e.target.value = '';
+                        if (!f) return;
+                        setUploadingMedia(true);
+                        try {
+                          const res = await uploadMedia(f, 'catalogue');
+                          setEditingSubtype({ ...editingSubtype, imageUrl: res.url });
+                          onNotify('Subtype image uploaded to Cloud.');
+                        } catch (err: unknown) {
+                          onError(err instanceof Error ? err.message : 'Upload failed');
+                        } finally {
+                          setUploadingMedia(false);
+                        }
+                      }}
+                    />
+                  </label>
+                </div>
+                {editingSubtype.imageUrl && (
+                  <div className="h-20 w-32 overflow-hidden border border-[var(--rca-border)] bg-[var(--rca-canvas-warm)]">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={resolveMediaUrl(editingSubtype.imageUrl)}
+                      alt={editingSubtype.name || 'Subtype preview'}
+                      className="h-full w-full object-cover"
+                    />
+                  </div>
+                )}
+              </div>
             </div>
             <div>
               <label className="block font-ui uppercase mb-1">Description</label>
@@ -1997,11 +2395,60 @@ export function AdminCatalogueSection({
                   <option value="hidden">hidden</option>
                 </select>
               </div>
-              <div className="sm:col-span-2">
-                <label className="block font-ui uppercase mb-1">Preview Image URL</label>
-                <div className="flex gap-2">
+              <div>
+                <label className="block font-ui uppercase mb-1">Display Order</label>
+                <input
+                  type="number"
+                  min={1}
+                  value={editingCustomCat.order}
+                  onChange={(e) =>
+                    setEditingCustomCat({
+                      ...editingCustomCat,
+                      order: Number(e.target.value) || 1,
+                    })
+                  }
+                  className="w-full border border-[var(--rca-border-strong)] px-3 py-2"
+                />
+              </div>
+              <div>
+                <label className="block font-ui uppercase mb-1">
+                  Explore Works Link (Optional)
+                </label>
+                <input
+                  value={editingCustomCat.exploreHref || ''}
+                  placeholder="/collections/functional-art"
+                  onChange={(e) =>
+                    setEditingCustomCat({
+                      ...editingCustomCat,
+                      exploreHref: e.target.value,
+                    })
+                  }
+                  className="w-full border border-[var(--rca-border-strong)] px-3 py-2"
+                />
+              </div>
+              <div className="sm:col-span-2 flex items-center gap-2 pt-1">
+                <input
+                  id="cat-show-custom-page"
+                  type="checkbox"
+                  checked={editingCustomCat.showOnCustomPage !== false}
+                  onChange={(e) =>
+                    setEditingCustomCat({
+                      ...editingCustomCat,
+                      showOnCustomPage: e.target.checked,
+                    })
+                  }
+                  className="h-4 w-4 accent-[var(--rca-gold)]"
+                />
+                <label htmlFor="cat-show-custom-page" className="cursor-pointer select-none">
+                  Show on /custom-artworks page
+                </label>
+              </div>
+              <div className="sm:col-span-2 space-y-2">
+                <label className="block font-ui uppercase mb-1">Preview Image (URL / Cloud / Upload)</label>
+                <div className="flex flex-wrap gap-2">
                   <input
                     value={editingCustomCat.gallery[0]?.url || ''}
+                    placeholder="Paste image URL, select from Cloud, or upload"
                     onChange={(e) =>
                       setEditingCustomCat({
                         ...editingCustomCat,
@@ -2014,17 +2461,17 @@ export function AdminCatalogueSection({
                         ],
                       })
                     }
-                    className="flex-1 border border-[var(--rca-border-strong)] px-3 py-2"
+                    className="flex-1 min-w-[180px] border border-[var(--rca-border-strong)] px-3 py-2"
                   />
                   <button
                     type="button"
                     onClick={() => setCloudPickerTarget('custom_cat')}
-                    className="inline-flex items-center gap-1 border border-[var(--rca-gold)] bg-[var(--rca-gold-tint)] px-3 py-2 text-[10px] font-ui uppercase text-[var(--rca-gold-text)]"
+                    className="inline-flex items-center gap-1 border border-[var(--rca-gold)] bg-[var(--rca-gold-tint)] px-3 py-2 text-[10px] font-ui uppercase text-[var(--rca-gold-text)] shrink-0"
                   >
                     <Cloud className="h-3.5 w-3.5" />
                     <span>Cloud</span>
                   </button>
-                  <label className="inline-flex items-center gap-1 border border-[var(--rca-border-strong)] px-3 py-2 cursor-pointer">
+                  <label className="inline-flex items-center gap-1 border border-[var(--rca-border-strong)] px-3 py-2 text-[10px] font-ui uppercase cursor-pointer shrink-0">
                     {uploadingMedia ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Upload className="h-3.5 w-3.5" />}
                     <span>{uploadingMedia ? 'Uploading...' : 'Upload'}</span>
                     <input
@@ -2034,6 +2481,7 @@ export function AdminCatalogueSection({
                       disabled={uploadingMedia}
                       onChange={async (e) => {
                         const f = e.target.files?.[0];
+                        e.target.value = '';
                         if (!f) return;
                         setUploadingMedia(true);
                         try {
@@ -2052,6 +2500,16 @@ export function AdminCatalogueSection({
                     />
                   </label>
                 </div>
+                {editingCustomCat.gallery[0]?.url && (
+                  <div className="h-20 w-32 overflow-hidden border border-[var(--rca-border)] bg-[var(--rca-canvas-warm)]">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={resolveMediaUrl(editingCustomCat.gallery[0].url)}
+                      alt={editingCustomCat.title || 'Category preview'}
+                      className="h-full w-full object-cover"
+                    />
+                  </div>
+                )}
               </div>
             </div>
             <div>
@@ -2145,8 +2603,14 @@ export function AdminCatalogueSection({
               ],
             });
             onNotify(`Attached "${asset.name}" from Cloud.`);
+          } else if (cloudPickerTarget === 'group' && editingGroup) {
+            setEditingGroup({ ...editingGroup, heroImage: asset.url });
+            onNotify(`Selected "${asset.name}" from Cloud.`);
           } else if (cloudPickerTarget === 'theme' && editingTheme) {
             setEditingTheme({ ...editingTheme, coverImage: asset.url });
+            onNotify(`Selected "${asset.name}" from Cloud.`);
+          } else if (cloudPickerTarget === 'subtype' && editingSubtype) {
+            setEditingSubtype({ ...editingSubtype, imageUrl: asset.url });
             onNotify(`Selected "${asset.name}" from Cloud.`);
           } else if (cloudPickerTarget === 'custom_cat' && editingCustomCat) {
             setEditingCustomCat({

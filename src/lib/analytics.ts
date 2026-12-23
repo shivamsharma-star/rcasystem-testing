@@ -6,7 +6,8 @@ export type RcaAnalyticsEvent =
   | 'form_submit'
   | 'workshop_register'
   | 'payment_link_open'
-  | 'payment_success';
+  | 'payment_success'
+  | 'upi_app_launch';
 
 declare global {
   interface Window {

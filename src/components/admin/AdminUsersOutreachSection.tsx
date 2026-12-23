@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useMemo, useState } from 'react';
-import { Mail, MessageCircle, ShieldCheck } from 'lucide-react';
+import { AlertTriangle, Mail, MessageCircle, ShieldCheck, X } from 'lucide-react';
 import type { UserProfileRecord } from '@/types/rca';
 import { ExportButtons } from './ExportButtons';
 
@@ -51,6 +51,38 @@ export function AdminUsersOutreachSection({
   );
   const [staffEmail, setStaffEmail] = useState('');
   const [staffIsAdmin, setStaffIsAdmin] = useState(true);
+  const [pendingAdminAction, setPendingAdminAction] = useState<
+    | { kind: 'toggle'; user: UserProfileRecord; nextIsAdmin: boolean }
+    | { kind: 'grant_email'; email: string; isAdmin: boolean }
+    | null
+  >(null);
+  const [savingAdminAction, setSavingAdminAction] = useState(false);
+
+  const handleConfirmAdminAction = async () => {
+    if (!pendingAdminAction || savingAdminAction) return;
+    setSavingAdminAction(true);
+    try {
+      if (pendingAdminAction.kind === 'toggle') {
+        const { user, nextIsAdmin } = pendingAdminAction;
+        await onToggleAdmin(user.uid, nextIsAdmin);
+        onNotify(
+          `${user.email} ${nextIsAdmin ? 'promoted to Admin.' : 'changed to User.'}`
+        );
+      } else {
+        const { email, isAdmin } = pendingAdminAction;
+        await onGrantAdminByEmail(email, isAdmin);
+        onNotify(
+          `Updated ${email} as ${isAdmin ? 'Admin (Full Dashboard Access)' : 'Standard User'}.`
+        );
+        setStaffEmail('');
+      }
+      setPendingAdminAction(null);
+    } catch (err: unknown) {
+      onError(err instanceof Error ? err.message : 'Unable to update role');
+    } finally {
+      setSavingAdminAction(false);
+    }
+  };
 
   const filteredUsers = useMemo(() => {
     const q = userQuery.trim().toLowerCase();
@@ -339,16 +371,13 @@ export function AdminUsersOutreachSection({
 
                     <button
                       type="button"
-                      onClick={async () => {
-                        try {
-                          await onToggleAdmin(u.uid, !u.isAdmin);
-                          onNotify(
-                            `${u.email} ${!u.isAdmin ? 'promoted to Admin.' : 'changed to User.'}`
-                          );
-                        } catch (err: unknown) {
-                          onError(err instanceof Error ? err.message : 'Unable to update role');
-                        }
-                      }}
+                      onClick={() =>
+                        setPendingAdminAction({
+                          kind: 'toggle',
+                          user: u,
+                          nextIsAdmin: !u.isAdmin,
+                        })
+                      }
                       className="border border-[var(--rca-border-strong)] px-3 py-1.5 font-ui text-[10px] uppercase tracking-[0.12em] hover:border-[var(--rca-gold)]"
                     >
                       {u.isAdmin ? 'Revoke Admin' : 'Make Admin'}
@@ -385,14 +414,17 @@ export function AdminUsersOutreachSection({
           </select>
           <button
             type="button"
-            onClick={async () => {
-              try {
-                await onGrantAdminByEmail(staffEmail, staffIsAdmin);
-                onNotify(`Updated ${staffEmail}`);
-                setStaffEmail('');
-              } catch (err: unknown) {
-                onError(err instanceof Error ? err.message : 'Unable to update access');
+            onClick={() => {
+              const cleanEmail = staffEmail.trim().toLowerCase();
+              if (!cleanEmail || !cleanEmail.includes('@')) {
+                onError('Please enter a valid registered email address.');
+                return;
               }
+              setPendingAdminAction({
+                kind: 'grant_email',
+                email: cleanEmail,
+                isAdmin: staffIsAdmin,
+              });
             }}
             className="rca-btn-primary px-5 py-2.5 text-xs"
           >
@@ -400,6 +432,109 @@ export function AdminUsersOutreachSection({
           </button>
         </div>
       </div>
+
+      {/* Confirmation Modal for Admin Role Changes */}
+      {pendingAdminAction && (
+        <div
+          role="alertdialog"
+          aria-modal="true"
+          aria-labelledby="rca-admin-role-confirm-title"
+          className="fixed inset-0 z-[90] flex items-center justify-center bg-black/70 p-4 backdrop-blur-xs"
+          onClick={() => {
+            if (!savingAdminAction) setPendingAdminAction(null);
+          }}
+        >
+          <div
+            className="w-full max-w-md rounded-2xl border border-[var(--rca-gold)]/60 bg-[var(--rca-card)] p-6 shadow-2xl space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="space-y-1">
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-500/40 bg-amber-500/10 px-2.5 py-0.5 font-ui text-[10px] uppercase tracking-[0.16em] text-amber-600 font-semibold">
+                  <AlertTriangle className="h-3.5 w-3.5" />
+                  Confirm Role Change
+                </span>
+                <h3
+                  id="rca-admin-role-confirm-title"
+                  className="font-display text-2xl text-[var(--rca-ink)]"
+                >
+                  {pendingAdminAction.kind === 'toggle'
+                    ? pendingAdminAction.nextIsAdmin
+                      ? 'Make this user an Admin?'
+                      : 'Revoke Admin access?'
+                    : pendingAdminAction.isAdmin
+                    ? 'Grant Admin access by email?'
+                    : 'Set user as Standard User?'}
+                </h3>
+              </div>
+              <button
+                type="button"
+                disabled={savingAdminAction}
+                onClick={() => setPendingAdminAction(null)}
+                aria-label="Close confirmation dialog"
+                className="p-1 text-[var(--rca-ink-muted)] hover:text-[var(--rca-ink)]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="rounded-xl border border-[var(--rca-border)] bg-[var(--rca-canvas-warm)] p-4 text-xs space-y-1">
+              <p>
+                <strong>Email:</strong>{' '}
+                {pendingAdminAction.kind === 'toggle'
+                  ? pendingAdminAction.user.email
+                  : pendingAdminAction.email}
+              </p>
+              {pendingAdminAction.kind === 'toggle' && (
+                <p>
+                  <strong>Name:</strong> {pendingAdminAction.user.displayName}
+                </p>
+              )}
+              <p>
+                <strong>New Role:</strong>{' '}
+                {(pendingAdminAction.kind === 'toggle'
+                  ? pendingAdminAction.nextIsAdmin
+                  : pendingAdminAction.isAdmin)
+                  ? 'Admin (Full Dashboard Access)'
+                  : 'Standard User (Public Site Only)'}
+              </p>
+            </div>
+
+            <p className="text-xs text-[var(--rca-ink-secondary)]">
+              {(pendingAdminAction.kind === 'toggle'
+                ? pendingAdminAction.nextIsAdmin
+                : pendingAdminAction.isAdmin)
+                ? 'Are you sure? Admins can view all orders, enquiries, users, settings, and permanently delete records.'
+                : 'Are you sure? This user will immediately lose access to the Admin Dashboard.'}
+            </p>
+
+            <div className="flex justify-end gap-2.5 pt-1">
+              <button
+                type="button"
+                disabled={savingAdminAction}
+                onClick={() => setPendingAdminAction(null)}
+                className="rca-btn-secondary px-4 py-2 text-xs"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={savingAdminAction}
+                onClick={handleConfirmAdminAction}
+                className="rca-btn-primary px-5 py-2 text-xs disabled:opacity-50"
+              >
+                {savingAdminAction
+                  ? 'Saving...'
+                  : (pendingAdminAction.kind === 'toggle'
+                      ? pendingAdminAction.nextIsAdmin
+                      : pendingAdminAction.isAdmin)
+                  ? 'Yes, Save Admin Access'
+                  : 'Yes, Confirm Change'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

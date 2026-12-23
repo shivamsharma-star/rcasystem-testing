@@ -8,7 +8,10 @@ self.addEventListener('push', function (event) {
       data = {
         title: notif.title || data.title,
         body: notif.body || data.body,
-        url: (parsed.data && parsed.data.url) || parsed.fcmOptions?.link || '/admin',
+        url:
+          (parsed.data && (parsed.data.url || parsed.data.link)) ||
+          parsed.fcmOptions?.link ||
+          '/admin',
       };
     }
   } catch {

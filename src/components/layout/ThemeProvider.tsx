@@ -39,7 +39,7 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
   );
 }
 
-export function ThemeToggleButton() {
+export function ThemeToggleButton({ showLabel = false }: { showLabel?: boolean } = {}) {
   const { theme, toggleTheme } = useContext(ThemeContext);
   return (
     <button
@@ -47,13 +47,16 @@ export function ThemeToggleButton() {
       onClick={toggleTheme}
       aria-label={theme === 'light' ? 'Switch to dark gallery theme' : 'Switch to light gallery theme'}
       title={theme === 'light' ? 'Dark Mode' : 'Light Mode'}
-      className="inline-flex h-8 w-8 items-center justify-center border border-[var(--rca-border-strong)] bg-[var(--rca-canvas)] text-[var(--rca-ink)] hover:border-[var(--rca-gold)] transition-colors"
+      className={`inline-flex items-center justify-center border border-[var(--rca-border-strong)] bg-[var(--rca-canvas)] text-[var(--rca-ink)] hover:border-[var(--rca-gold)] transition-colors ${
+        showLabel ? 'min-h-[38px] gap-1.5 rounded-full px-3 text-xs font-ui' : 'h-8 w-8'
+      }`}
     >
       {theme === 'light' ? (
         <Moon className="h-3.5 w-3.5" aria-hidden="true" />
       ) : (
         <Sun className="h-3.5 w-3.5 text-[#DFC072]" aria-hidden="true" />
       )}
+      {showLabel && <span>{theme === 'light' ? 'Dark' : 'Light'}</span>}
     </button>
   );
 }

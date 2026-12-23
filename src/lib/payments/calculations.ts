@@ -76,7 +76,8 @@ export function recomputeOrderPaymentState(
 }
 
 /**
- * Generates an India-standard UPI deep link URI for QR rendering.
+ * Generates an India-standard NPCI UPI deep link URI for QR rendering and mobile app launch.
+ * Uses encodeURIComponent (%20 for spaces instead of +) for maximum compatibility with GPay, PhonePe, Paytm, and BHIM.
  */
 export function buildManualUpiUri(params: {
   vpa: string;
@@ -84,13 +85,23 @@ export function buildManualUpiUri(params: {
   amountInr: number;
   orderRef: string;
 }): string {
-  const amount = Math.max(1, Math.round(params.amountInr)).toFixed(2);
-  const query = new URLSearchParams({
-    pa: params.vpa,
-    pn: params.payeeName,
-    am: amount,
-    cu: 'INR',
-    tn: params.orderRef,
-  });
-  return `upi://pay?${query.toString()}`;
+  const vpa = params.vpa.trim();
+  const payeeName = params.payeeName.trim() || 'Richa Chandrawanshi Arts';
+  const safeAmount = Math.max(1, Number(params.amountInr) || 1);
+  const amount = (Math.round(safeAmount * 100) / 100).toFixed(2);
+  const note = (params.orderRef || 'RCA Order').trim();
+  return [
+    `pa=${encodeURIComponent(vpa)}`,
+    `pn=${encodeURIComponent(payeeName)}`,
+    `am=${encodeURIComponent(amount)}`,
+    `cu=INR`,
+    `tn=${encodeURIComponent(note)}`,
+  ]
+    .join('&')
+    .replace(/^/, 'upi://pay?');
+}
+
+export function isValidUpiVpa(vpa: string): boolean {
+  const trimmed = vpa.trim();
+  return /^[a-zA-Z0-9._-]{2,256}@[a-zA-Z][a-zA-Z0-9._-]{1,64}$/.test(trimmed);
 }

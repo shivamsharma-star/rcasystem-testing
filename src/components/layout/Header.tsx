@@ -52,7 +52,7 @@ export function Header({ groups, themes, settings, nextWorkshop }: HeaderProps) 
 
   return (
     <header
-      className={`sticky top-0 z-50 w-full backdrop-blur-xl transition-all duration-300 bg-[var(--rca-header-bg)] ${
+      className={`sticky top-0 z-50 w-full max-w-full overflow-x-clip backdrop-blur-xl transition-all duration-300 bg-[var(--rca-header-bg)] ${
         scrolled
           ? 'shadow-[0_10px_34px_rgba(0,0,0,0.12)] border-b border-[var(--rca-border-strong)]'
           : 'border-b border-[var(--rca-border)]'
@@ -83,11 +83,11 @@ export function Header({ groups, themes, settings, nextWorkshop }: HeaderProps) 
         </div>
       )}
 
-      <div className="rca-container flex h-16 sm:h-20 items-center justify-between gap-3 sm:gap-4">
+      <div className="rca-container flex h-16 sm:h-20 items-center justify-between gap-2 sm:gap-3 min-w-0 max-w-full">
         <Link
           href="/"
           aria-label={brandName}
-          className="group flex items-center gap-2.5 shrink-0 min-w-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--rca-gold)] rounded-sm"
+          className="group flex items-center gap-2 shrink min-w-0 max-w-[44vw] sm:max-w-[200px] lg:max-w-[180px] xl:max-w-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--rca-gold)] rounded-sm"
         >
           {brandLogo.isCustom ? (
             <>
@@ -95,14 +95,14 @@ export function Header({ groups, themes, settings, nextWorkshop }: HeaderProps) 
               <img
                 src={brandLogo.lightSrc}
                 alt={brandName}
-                className="h-9 sm:h-10 md:h-11 w-auto max-w-[160px] object-contain shrink-0"
+                className="h-9 sm:h-10 md:h-11 w-auto max-w-[120px] sm:max-w-[155px] object-contain shrink-0"
               />
-              <span className="flex flex-col min-w-0">
-                <span translate="no" className="font-display italic text-base sm:text-xl tracking-[0.02em] text-[var(--rca-ink)] truncate">
+              <span className="hidden sm:flex flex-col min-w-0">
+                <span translate="no" className="font-display italic text-base sm:text-lg tracking-[0.02em] text-[var(--rca-ink)] truncate">
                   {brandName}
                 </span>
                 {settings.brandTagline && (
-                  <span className="hidden sm:block font-ui text-[9px] uppercase tracking-[0.2em] text-[var(--rca-gold-text)] truncate">
+                  <span className="hidden xl:block font-ui text-[9px] uppercase tracking-[0.2em] text-[var(--rca-gold-text)] truncate">
                     {settings.brandTagline}
                   </span>
                 )}
@@ -116,7 +116,7 @@ export function Header({ groups, themes, settings, nextWorkshop }: HeaderProps) 
                 alt={brandName}
                 width={800}
                 height={439}
-                className="rca-logo-for-light h-10 sm:h-11 md:h-12 w-auto object-contain shrink-0"
+                className="rca-logo-for-light h-9 sm:h-10 md:h-11 w-auto max-w-full object-contain shrink-0"
               />
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
@@ -124,14 +124,14 @@ export function Header({ groups, themes, settings, nextWorkshop }: HeaderProps) 
                 alt={brandName}
                 width={800}
                 height={439}
-                className="rca-logo-for-dark h-10 sm:h-11 md:h-12 w-auto object-contain shrink-0"
+                className="rca-logo-for-dark h-9 sm:h-10 md:h-11 w-auto max-w-full object-contain shrink-0"
               />
             </>
           )}
         </Link>
 
         {/* Desktop Navigation — spacious museum links; account/pay actions live inside Profile dropdown */}
-        <nav aria-label="Primary" className="hidden lg:flex items-center gap-4 xl:gap-6">
+        <nav aria-label="Primary" className="hidden lg:flex items-center gap-3 xl:gap-5 min-w-0">
           <div
             className="relative"
             onMouseEnter={() => setOpenMenu('collections')}
@@ -140,7 +140,7 @@ export function Header({ groups, themes, settings, nextWorkshop }: HeaderProps) 
             <Link
               href="/artworks"
               onClick={() => setOpenMenu(null)}
-              className={`inline-flex items-center gap-1 font-ui text-[11px] uppercase tracking-[0.16em] transition-colors py-3 whitespace-nowrap ${
+              className={`inline-flex items-center gap-1 font-ui text-[10.5px] xl:text-[11px] uppercase tracking-[0.11em] xl:tracking-[0.16em] transition-colors py-3 whitespace-nowrap ${
                 pathname?.startsWith('/artworks') || pathname?.startsWith('/collections')
                   ? 'text-[var(--rca-gold-text)]'
                   : 'text-[var(--rca-ink-secondary)] hover:text-[var(--rca-ink)]'
@@ -199,7 +199,7 @@ export function Header({ groups, themes, settings, nextWorkshop }: HeaderProps) 
             <Link
               href="/custom-artworks"
               onClick={() => setOpenMenu(null)}
-              className={`inline-flex items-center gap-1 font-ui text-[11px] uppercase tracking-[0.16em] transition-colors py-3 whitespace-nowrap ${
+              className={`inline-flex items-center gap-1 font-ui text-[10.5px] xl:text-[11px] uppercase tracking-[0.1em] xl:tracking-[0.15em] transition-colors py-3 whitespace-nowrap ${
                 pathname?.startsWith('/custom-artworks')
                   ? 'text-[var(--rca-gold-text)]'
                   : 'text-[var(--rca-ink-secondary)] hover:text-[var(--rca-ink)]'
@@ -234,7 +234,7 @@ export function Header({ groups, themes, settings, nextWorkshop }: HeaderProps) 
 
           <Link
             href="/workshops"
-            className={`font-ui text-[11px] uppercase tracking-[0.16em] transition-colors whitespace-nowrap ${
+            className={`font-ui text-[10.5px] xl:text-[11px] uppercase tracking-[0.1em] xl:tracking-[0.15em] transition-colors whitespace-nowrap ${
               pathname?.startsWith('/workshops')
                 ? 'text-[var(--rca-gold-text)] underline decoration-[var(--rca-gold)] underline-offset-8'
                 : 'text-[var(--rca-ink-secondary)] hover:text-[var(--rca-ink)]'
@@ -244,7 +244,7 @@ export function Header({ groups, themes, settings, nextWorkshop }: HeaderProps) 
           </Link>
           <Link
             href="/collaborations"
-            className={`font-ui text-[11px] uppercase tracking-[0.16em] transition-colors whitespace-nowrap ${
+            className={`font-ui text-[10.5px] xl:text-[11px] uppercase tracking-[0.1em] xl:tracking-[0.15em] transition-colors whitespace-nowrap ${
               pathname?.startsWith('/collaborations')
                 ? 'text-[var(--rca-gold-text)] underline decoration-[var(--rca-gold)] underline-offset-8'
                 : 'text-[var(--rca-ink-secondary)] hover:text-[var(--rca-ink)]'
@@ -254,7 +254,7 @@ export function Header({ groups, themes, settings, nextWorkshop }: HeaderProps) 
           </Link>
           <Link
             href="/journal"
-            className={`font-ui text-[11px] uppercase tracking-[0.16em] transition-colors whitespace-nowrap ${
+            className={`font-ui text-[10.5px] xl:text-[11px] uppercase tracking-[0.1em] xl:tracking-[0.15em] transition-colors whitespace-nowrap ${
               pathname?.startsWith('/journal')
                 ? 'text-[var(--rca-gold-text)] underline decoration-[var(--rca-gold)] underline-offset-8'
                 : 'text-[var(--rca-ink-secondary)] hover:text-[var(--rca-ink)]'
@@ -264,7 +264,7 @@ export function Header({ groups, themes, settings, nextWorkshop }: HeaderProps) 
           </Link>
           <Link
             href="/about"
-            className={`font-ui text-[11px] uppercase tracking-[0.16em] transition-colors whitespace-nowrap ${
+            className={`font-ui text-[10.5px] xl:text-[11px] uppercase tracking-[0.1em] xl:tracking-[0.15em] transition-colors whitespace-nowrap ${
               pathname?.startsWith('/about')
                 ? 'text-[var(--rca-gold-text)] underline decoration-[var(--rca-gold)] underline-offset-8'
                 : 'text-[var(--rca-ink-secondary)] hover:text-[var(--rca-ink)]'
@@ -274,7 +274,7 @@ export function Header({ groups, themes, settings, nextWorkshop }: HeaderProps) 
           </Link>
           <Link
             href="/contact"
-            className={`font-ui text-[11px] uppercase tracking-[0.16em] transition-colors whitespace-nowrap ${
+            className={`font-ui text-[10.5px] xl:text-[11px] uppercase tracking-[0.1em] xl:tracking-[0.15em] transition-colors whitespace-nowrap ${
               pathname?.startsWith('/contact')
                 ? 'text-[var(--rca-gold-text)] underline decoration-[var(--rca-gold)] underline-offset-8'
                 : 'text-[var(--rca-ink-secondary)] hover:text-[var(--rca-ink)]'
@@ -284,23 +284,25 @@ export function Header({ groups, themes, settings, nextWorkshop }: HeaderProps) 
           </Link>
         </nav>
 
-        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-          <div className="hidden sm:block">
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0 min-w-0">
+          <div className="hidden xl:block">
             <LanguageSwitcher compact />
           </div>
-          <ThemeToggleButton />
+          <div className="hidden lg:block">
+            <ThemeToggleButton />
+          </div>
           <Link
             href="/order-request"
-            className="hidden lg:inline-flex rca-btn-secondary rounded-full px-4 py-1.5 text-[11px] whitespace-nowrap"
+            className="hidden xl:inline-flex rca-btn-secondary rounded-full px-3.5 py-1.5 text-[10.5px] whitespace-nowrap"
           >
             {t('nav_enquire')}
           </Link>
-          <div>
+          <div className="shrink-0">
             <GoogleSignInButton compact />
           </div>
           <button
             type="button"
-            className="lg:hidden inline-flex items-center justify-center rounded-full border border-[var(--rca-border)] bg-[var(--rca-card)] p-2 text-[var(--rca-ink)] hover:border-[var(--rca-gold)]"
+            className="lg:hidden inline-flex shrink-0 items-center justify-center rounded-full border border-[var(--rca-border)] bg-[var(--rca-card)] p-2 text-[var(--rca-ink)] hover:border-[var(--rca-gold)]"
             aria-label={mobileOpen ? 'Close navigation menu' : 'Open navigation menu'}
             aria-expanded={mobileOpen}
             onClick={() => setMobileOpen((v) => !v)}
@@ -317,8 +319,8 @@ export function Header({ groups, themes, settings, nextWorkshop }: HeaderProps) 
           className="lg:hidden border-t border-[var(--rca-border)] bg-[var(--rca-card)] px-5 py-5 space-y-5 max-h-[82vh] overflow-y-auto shadow-xl"
         >
           <div className="space-y-3 border-b border-[var(--rca-border)] pb-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <GoogleSignInButton />
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              <ThemeToggleButton showLabel />
               <LanguageSwitcher />
             </div>
             <div className="grid grid-cols-3 gap-2">

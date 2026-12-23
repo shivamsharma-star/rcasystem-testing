@@ -27,7 +27,11 @@ export const isFirebaseClientConfigured = Boolean(
   firebaseConfig.apiKey && firebaseConfig.projectId && firebaseConfig.authDomain
 );
 
-export const googleClientId = process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID || '';
+const rawGoogleClientId = (process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID || '').trim();
+export const googleClientId = rawGoogleClientId.endsWith('.apps.googleusercontent.com')
+  ? rawGoogleClientId
+  : '';
+export const isGoogleClientIdInvalid = Boolean(rawGoogleClientId && !googleClientId);
 
 const DRIVE_TOKEN_KEY = 'rca_google_drive_access_token';
 const DRIVE_TOKEN_EXP_KEY = 'rca_google_drive_token_exp';

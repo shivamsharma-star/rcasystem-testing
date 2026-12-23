@@ -23,6 +23,7 @@ import {
   deleteSubtype,
   deleteTheme,
   deleteWorkshopEvent,
+  deleteWorkshopRegistration,
   getAdminDashboardSummary,
   getAllCatalogueData,
   getCatalogueParts,
@@ -129,7 +130,7 @@ export async function GET(
 
     if (resource === 'enquiries') {
       return NextResponse.json(
-        { enquiries: await listEnquiries() },
+        { actor, enquiries: await listEnquiries() },
         { headers: noStoreHeaders }
       );
     }
@@ -140,7 +141,7 @@ export async function GET(
         getWorkshopsParts(['events'], true),
       ]);
       return NextResponse.json(
-        { workshopRegistrations, workshops },
+        { actor, workshopRegistrations, workshops },
         { headers: noStoreHeaders }
       );
     }
@@ -154,7 +155,7 @@ export async function GET(
 
     if (resource === 'orders') {
       return NextResponse.json(
-        { orders: await listOrdersWithPayments() },
+        { actor, orders: await listOrdersWithPayments() },
         { headers: noStoreHeaders }
       );
     }
@@ -254,6 +255,8 @@ export async function GET(
           useHardcodedJournalCopy: effectiveSettings.useHardcodedJournalCopy !== false,
           useHardcodedHero: effectiveSettings.useHardcodedHero !== false,
           useHardcodedVisualizer: effectiveSettings.useHardcodedVisualizer !== false,
+          useHardcodedCustomArtworks: effectiveSettings.useHardcodedCustomArtworks === true,
+          useHardcodedCatalogue: effectiveSettings.useHardcodedCatalogue === true,
           ...(adminUsers ? { adminUsers } : {}),
         },
         { headers: noStoreHeaders }
@@ -588,6 +591,8 @@ export async function POST(
         useHardcodedJournalCopy: effectiveSettings.useHardcodedJournalCopy !== false,
         useHardcodedHero: effectiveSettings.useHardcodedHero !== false,
         useHardcodedVisualizer: effectiveSettings.useHardcodedVisualizer !== false,
+        useHardcodedCustomArtworks: effectiveSettings.useHardcodedCustomArtworks === true,
+        useHardcodedCatalogue: effectiveSettings.useHardcodedCatalogue === true,
         siteSettings: rawSettings,
         effectiveSiteSettings: effectiveSettings,
       });
@@ -657,6 +662,28 @@ export async function POST(
         heading: subject,
         messageBody: message,
       });
+
+      if (result.status === 'skipped_mailer_not_configured') {
+        return NextResponse.json(
+          {
+            ok: false,
+            ...result,
+            error: 'Mailer is not configured (set SMTP_USER/SMTP_PASS or RESEND_API_KEY).',
+          },
+          { status: 503 }
+        );
+      }
+
+      if (result.sentCount === 0) {
+        return NextResponse.json(
+          {
+            ok: false,
+            ...result,
+            error: result.error || `Failed to send email (${result.status}).`,
+          },
+          { status: 502 }
+        );
+      }
 
       return NextResponse.json({ ok: true, ...result });
     }
@@ -739,6 +766,17 @@ export async function DELETE(
         );
       }
       await deleteEnquiry(id);
+      return NextResponse.json({ ok: true });
+    }
+
+    if (resource === 'workshop-registrations') {
+      if (actor.role !== 'owner') {
+        return NextResponse.json(
+          { error: 'Only full admins can delete workshop registrations.' },
+          { status: 403 }
+        );
+      }
+      await deleteWorkshopRegistration(id);
       return NextResponse.json({ ok: true });
     }
 

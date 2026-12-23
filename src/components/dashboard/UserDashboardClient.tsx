@@ -292,13 +292,6 @@ export function UserDashboardClient({
 
   const userName = displayName || user?.displayName || 'Collector';
   const userEmail = payload?.profile?.email || user?.email || previewStaffEmail || '';
-  const initials = userName
-    .split(/\s+/)
-    .map((p) => p[0])
-    .filter(Boolean)
-    .slice(0, 2)
-    .join('')
-    .toUpperCase();
 
   const tabs: { id: DashboardTab; label: string; count?: number; icon: React.ReactNode }[] = [
     { id: 'overview', label: 'Overview', icon: <LayoutDashboard className="h-3.5 w-3.5" /> },
@@ -334,28 +327,14 @@ export function UserDashboardClient({
       <div className="rca-container space-y-8">
         {/* Clean Collector Header */}
         <div className="rounded-2xl border border-[var(--rca-border)] bg-[var(--rca-card)] p-6 sm:p-8 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-6">
-          <div className="flex items-center gap-4 min-w-0">
-            {user?.photoURL ? (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img
-                src={user.photoURL}
-                alt={userName}
-                className="h-14 w-14 rounded-full object-cover border border-[var(--rca-gold)]/60 shrink-0"
-              />
-            ) : (
-              <div className="h-14 w-14 rounded-full bg-[var(--rca-gold-tint)] border border-[var(--rca-gold)]/50 flex items-center justify-center font-display text-2xl text-[var(--rca-gold-text)] shrink-0">
-                {initials || 'C'}
-              </div>
-            )}
-            <div className="min-w-0">
-              <p className="font-ui text-[10px] uppercase tracking-[0.22em] text-[var(--rca-gold-text)]">
-                My Collector Dashboard
-              </p>
-              <h1 className="font-display text-3xl sm:text-4xl text-[var(--rca-ink)] truncate">
-                {userName}
-              </h1>
-              <p className="text-xs text-[var(--rca-ink-muted)] truncate">{userEmail}</p>
-            </div>
+          <div className="min-w-0">
+            <p className="font-ui text-[10px] uppercase tracking-[0.22em] text-[var(--rca-gold-text)]">
+              My Collector Dashboard
+            </p>
+            <h1 className="font-display text-3xl sm:text-4xl text-[var(--rca-ink)] truncate">
+              {userName}
+            </h1>
+            <p className="text-xs text-[var(--rca-ink-muted)] truncate">{userEmail}</p>
           </div>
 
           <div className="flex flex-wrap items-center gap-3 shrink-0">

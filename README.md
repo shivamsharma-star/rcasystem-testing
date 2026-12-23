@@ -67,7 +67,7 @@ Gallery-inspired catalogue, enquiry/commission portal, workshops hub, journal, s
 - **Google Drive Media Storage**: Uploaded studio images & videos are stored in Google Drive via `/api/admin/media/upload`, made readable via Drive permissions, and their links are saved in Firestore (`mediaAssets`, `artworks`, `siteSettings/home`).
   - For personal Gmail My Drive, configure `GOOGLE_DRIVE_CLIENT_ID`, `GOOGLE_DRIVE_CLIENT_SECRET`, `GOOGLE_DRIVE_REFRESH_TOKEN`, and `GOOGLE_DRIVE_FOLDER_ID`.
   - For Google Workspace Shared Drives, you may instead configure `GOOGLE_DRIVE_CLIENT_EMAIL`, `GOOGLE_DRIVE_PRIVATE_KEY`, and `GOOGLE_DRIVE_FOLDER_ID`.
-- **Welcome Email on First Sign-In**: When a new user signs in with Google or Google One Tap, `/api/auth/sync-user` creates `users/{uid}` in Firestore (`isAdmin: false` unless allowlisted) and sends a welcome email via `RESEND_API_KEY` or `SMTP_USER` / `SMTP_PASS` (e.g., Gmail App Password).
+- **Welcome Email on First Sign-In**: When a new user signs in with Google or Google One Tap, `/api/auth/sync-user` creates `users/{uid}` in Firestore (`isAdmin: false` unless allowlisted) and sends a welcome email via `RESEND_API_KEY` or `SMTP_USER` / `SMTP_PASS` (e.g., Brevo SMTP via `smtp-relay.brevo.com:587`).
 - **Admin Access (`isAdmin`)**: Owners can toggle `isAdmin: true` for any user in `/admin` → **Users & isAdmin** (or set `ADMIN_EMAILS`).
 
 ### 4. Custom Domain & Analytics
@@ -80,3 +80,4 @@ Gallery-inspired catalogue, enquiry/commission portal, workshops hub, journal, s
 - [Implementation Plan & Data Gaps](docs/PLAN.md)
 - [Studio Admin User Guide](docs/ADMIN_GUIDE.md)
 - [Studio Handover Checklist](docs/HANDOVER_CHECKLIST.md)
+"# RcaOnline" 

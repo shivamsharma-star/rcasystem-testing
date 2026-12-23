@@ -146,6 +146,15 @@ type RouteHandlerConfig<Route extends AppRouteHandlerRoutes = AppRouteHandlerRou
   type __Unused = __Check
 }
 
+// Validate ../../src/app/devlopedby/page.tsx
+{
+  type __IsExpected<Specific extends AppPageConfig<"/devlopedby">> = Specific
+  const handler = {} as typeof import("../../src/app/devlopedby/page.js")
+  type __Check = __IsExpected<typeof handler>
+  // @ts-ignore
+  type __Unused = __Check
+}
+
 // Validate ../../src/app/journal/[slug]/page.tsx
 {
   type __IsExpected<Specific extends AppPageConfig<"/journal/[slug]">> = Specific
@@ -330,6 +339,24 @@ type RouteHandlerConfig<Route extends AppRouteHandlerRoutes = AppRouteHandlerRou
 {
   type __IsExpected<Specific extends RouteHandlerConfig<"/api/contact">> = Specific
   const handler = {} as typeof import("../../src/app/api/contact/route.js")
+  type __Check = __IsExpected<typeof handler>
+  // @ts-ignore
+  type __Unused = __Check
+}
+
+// Validate ../../src/app/api/email/send/route.ts
+{
+  type __IsExpected<Specific extends RouteHandlerConfig<"/api/email/send">> = Specific
+  const handler = {} as typeof import("../../src/app/api/email/send/route.js")
+  type __Check = __IsExpected<typeof handler>
+  // @ts-ignore
+  type __Unused = __Check
+}
+
+// Validate ../../src/app/api/email/template/route.ts
+{
+  type __IsExpected<Specific extends RouteHandlerConfig<"/api/email/template">> = Specific
+  const handler = {} as typeof import("../../src/app/api/email/template/route.js")
   type __Check = __IsExpected<typeof handler>
   // @ts-ignore
   type __Unused = __Check

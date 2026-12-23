@@ -1,9 +1,10 @@
 'use client';
 
-import { useState } from 'react';
-import { Bell, CheckCircle2, Mail, ShieldCheck, Smartphone, Sparkles } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { Bell, CheckCircle2, Mail, QrCode, ShieldCheck, Smartphone, Sparkles } from 'lucide-react';
 import { requestAndGetAdminFcmToken } from '@/lib/firebase/fcm';
 import { updateClientUserProfileInFirestore } from '@/lib/firebase/clientSync';
+import { isValidUpiVpa } from '@/lib/payments/calculations';
 import type { NotificationSettings, SiteSettingsHome, UserProfileRecord } from '@/types/rca';
 
 interface AdminSettingsNotificationsSectionProps {
@@ -12,6 +13,7 @@ interface AdminSettingsNotificationsSectionProps {
   onToggleDefaultRule: (enabled: boolean) => void;
   onUpdateSettings: (next: SiteSettingsHome) => void;
   onSaveSettings: (next: SiteSettingsHome, options?: { useDefaultRule?: boolean }) => Promise<void>;
+  onSaveSectionPatch: (patch: Partial<SiteSettingsHome>, msg: string) => Promise<void>;
   adminUsers: UserProfileRecord[];
   actorEmail: string;
   currentUid?: string;
@@ -123,6 +125,7 @@ export function AdminSettingsNotificationsSection({
   onToggleDefaultRule,
   onUpdateSettings,
   onSaveSettings,
+  onSaveSectionPatch,
   adminUsers,
   actorEmail,
   currentUid,
@@ -132,8 +135,50 @@ export function AdminSettingsNotificationsSection({
   refreshSettings,
 }: AdminSettingsNotificationsSectionProps) {
   const [saving, setSaving] = useState(false);
+  const [savingUpi, setSavingUpi] = useState(false);
+  const [upiVpa, setUpiVpa] = useState(siteSettings.paymentSettings?.upiVpa || '');
+  const [upiName, setUpiName] = useState(
+    siteSettings.paymentSettings?.upiName || siteSettings.brandName || 'Richa Chandrawanshi Arts'
+  );
   const [registeringFcm, setRegisteringFcm] = useState(false);
   const [browserTokenPreview, setBrowserTokenPreview] = useState<string>('');
+
+  useEffect(() => {
+    setUpiVpa(siteSettings.paymentSettings?.upiVpa || '');
+    setUpiName(
+      siteSettings.paymentSettings?.upiName || siteSettings.brandName || 'Richa Chandrawanshi Arts'
+    );
+  }, [
+    siteSettings.paymentSettings?.upiVpa,
+    siteSettings.paymentSettings?.upiName,
+    siteSettings.brandName,
+  ]);
+
+  const handleSaveUpiSettings = async () => {
+    const cleanVpa = upiVpa.trim();
+    const cleanName = upiName.trim() || 'Richa Chandrawanshi Arts';
+    if (!isValidUpiVpa(cleanVpa)) {
+      setError('Please enter a valid UPI ID (example: yourname@okaxis or studio@ybl).');
+      return;
+    }
+    setSavingUpi(true);
+    setError('');
+    try {
+      await onSaveSectionPatch(
+        {
+          paymentSettings: {
+            upiVpa: cleanVpa,
+            upiName: cleanName,
+          },
+        },
+        'UPI receiving details saved! Payment QR & UPI App button updated live.'
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not save UPI settings');
+    } finally {
+      setSavingUpi(false);
+    }
+  };
 
   const notif: NotificationSettings = useDefaultSettingsRule
     ? DEFAULT_NOTIF
@@ -272,6 +317,81 @@ export function AdminSettingsNotificationsSection({
 
   return (
     <div className="space-y-6">
+      {/* Runtime UPI Payment Settings (Always Live from Firestore — independent of hardcoded default rule) */}
+      <div className="rounded-2xl border border-[var(--rca-border)] bg-[var(--rca-card)] p-6 shadow-xs space-y-5">
+        <div className="flex flex-wrap items-start justify-between gap-4 border-b border-[var(--rca-border)] pb-4">
+          <div className="flex items-start gap-3">
+            <div className="mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[var(--rca-gold)]/35 bg-[var(--rca-gold-tint)] text-[var(--rca-gold-text)]">
+              <QrCode className="h-5 w-5" />
+            </div>
+            <div>
+              <span className="inline-block rounded-full border border-emerald-600/40 bg-emerald-500/10 px-2.5 py-0.5 font-ui text-[10px] uppercase tracking-[0.14em] text-[#1F6E4A] font-semibold mb-1">
+                Live Runtime Setting · Instant Update
+              </span>
+              <h2 className="font-display text-2xl font-medium text-[var(--rca-ink)]">
+                UPI Receiving Account (QR &amp; Pay with UPI App)
+              </h2>
+              <p className="text-xs text-[var(--rca-ink-secondary)] mt-0.5 max-w-2xl">
+                Change your receiving UPI ID (VPA) and Payee Name anytime. Every order payment QR
+                code and &ldquo;Pay with UPI App&rdquo; button updates immediately without redeploying.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={handleSaveUpiSettings}
+            disabled={savingUpi}
+            className="rca-btn-primary rounded-xl px-5 py-2.5 text-xs disabled:opacity-60"
+          >
+            <CheckCircle2 className="h-4 w-4" />
+            {savingUpi ? 'Saving UPI...' : 'Save UPI Details'}
+          </button>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+          <div>
+            <label
+              htmlFor="admin-upi-vpa"
+              className="block font-ui text-[11px] uppercase tracking-[0.14em] text-[var(--rca-ink-muted)] mb-1.5"
+            >
+              Receiving UPI ID (VPA) *
+            </label>
+            <input
+              id="admin-upi-vpa"
+              type="text"
+              value={upiVpa}
+              onChange={(e) => setUpiVpa(e.target.value)}
+              placeholder="e.g. richachandrawanshi@okaxis"
+              className="w-full rounded-xl border border-[var(--rca-border-strong)] bg-[var(--rca-canvas-warm)] px-3.5 py-2.5 text-sm text-[var(--rca-ink)]"
+            />
+            {upiVpa.trim() && !isValidUpiVpa(upiVpa) && (
+              <p className="mt-1 text-[11px] text-[var(--rca-danger)]">
+                Enter a valid UPI ID format like name@bankhandle.
+              </p>
+            )}
+          </div>
+          <div>
+            <label
+              htmlFor="admin-upi-name"
+              className="block font-ui text-[11px] uppercase tracking-[0.14em] text-[var(--rca-ink-muted)] mb-1.5"
+            >
+              Payee / Display Name *
+            </label>
+            <input
+              id="admin-upi-name"
+              type="text"
+              value={upiName}
+              onChange={(e) => setUpiName(e.target.value)}
+              placeholder="e.g. Richa Chandrawanshi Arts"
+              className="w-full rounded-xl border border-[var(--rca-border-strong)] bg-[var(--rca-canvas-warm)] px-3.5 py-2.5 text-sm text-[var(--rca-ink)]"
+            />
+          </div>
+        </div>
+        <p className="text-[11px] text-[var(--rca-ink-muted)]">
+          Always test the QR code with a ₹1 transfer after changing your UPI ID to confirm the account holder name matches in your UPI app.
+        </p>
+      </div>
+
       {/* Default Rule Toggle Banner (Zero Firebase Reads/Writes when ON) */}
       <div className="rounded-2xl border border-[var(--rca-gold)]/50 bg-[var(--rca-gold-tint)]/35 p-5 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div className="space-y-1">

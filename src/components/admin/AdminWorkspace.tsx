@@ -148,6 +148,8 @@ interface OverviewPayload {
   useHardcodedJournalCopy?: boolean;
   useHardcodedHero?: boolean;
   useHardcodedVisualizer?: boolean;
+  useHardcodedCustomArtworks?: boolean;
+  useHardcodedCatalogue?: boolean;
   counts?: AdminDashboardCounts;
   catalogue: {
     groups: GroupRecord[];
@@ -215,6 +217,8 @@ function createEmptyOverviewPayload(actorEmail: string): OverviewPayload {
     useHardcodedJournalCopy: true,
     useHardcodedHero: true,
     useHardcodedVisualizer: true,
+    useHardcodedCustomArtworks: false,
+    useHardcodedCatalogue: false,
     catalogue: {
       groups: [],
       themes: [],
@@ -369,6 +373,7 @@ export function AdminWorkspace() {
   const [verifyNotesMap, setVerifyNotesMap] = useState<Record<string, string>>({});
   const [deleteTarget, setDeleteTarget] = useState<
     | { kind: 'enquiry'; record: EnquiryRecord }
+    | { kind: 'workshop_registration'; record: WorkshopRegistrationRecord }
     | { kind: 'order'; record: OrderWithExtras }
     | null
   >(null);
@@ -376,6 +381,17 @@ export function AdminWorkspace() {
   const [deleteAckChecked, setDeleteAckChecked] = useState(false);
   const [deleteRefInput, setDeleteRefInput] = useState('');
   const [deletingRecord, setDeletingRecord] = useState(false);
+  const [confirmAction, setConfirmAction] = useState<{
+    title: string;
+    message: string;
+    confirmLabel?: string;
+    tone?: 'default' | 'danger';
+    onConfirm: () => Promise<void>;
+  } | null>(null);
+  const [runningConfirmAction, setRunningConfirmAction] = useState(false);
+  const [launchDrafts, setLaunchDrafts] = useState<
+    Record<string, { launchAt: string; status: EntityStatus }>
+  >({});
   const [autoSyncingRazorpay, setAutoSyncingRazorpay] = useState(false);
   const [payOrderTarget, setPayOrderTarget] = useState<OrderWithExtras | null>(null);
   const [payMethod, setPayMethod] = useState<PaymentMethod>('both');
@@ -392,6 +408,7 @@ export function AdminWorkspace() {
   const [uploadingFileLabel, setUploadingFileLabel] = useState<string | null>(null);
   const [cloudPickerField, setCloudPickerField] = useState<
     | { kind: 'heroVideo' | 'brandLogo' | 'artistPhoto' | 'reelVideo' | 'reelThumb' }
+    | { kind: 'existingReelVideo' | 'existingReelThumb'; reelId: string }
     | { kind: 'visualizerItem'; index: number }
     | null
   >(null);
@@ -543,6 +560,14 @@ export function AdminWorkspace() {
               typeof fsSiteSettings.useHardcodedVisualizer === 'boolean'
                 ? fsSiteSettings.useHardcodedVisualizer
                 : incoming.useHardcodedVisualizer,
+            useHardcodedCustomArtworks:
+              typeof fsSiteSettings.useHardcodedCustomArtworks === 'boolean'
+                ? fsSiteSettings.useHardcodedCustomArtworks
+                : incoming.useHardcodedCustomArtworks,
+            useHardcodedCatalogue:
+              typeof fsSiteSettings.useHardcodedCatalogue === 'boolean'
+                ? fsSiteSettings.useHardcodedCatalogue
+                : incoming.useHardcodedCatalogue,
             siteSettings: { ...(incoming.siteSettings || SEED_SITE_SETTINGS), ...fsSiteSettings },
           };
         }
@@ -628,9 +653,28 @@ export function AdminWorkspace() {
             if (typeof payload.useHardcodedVisualizer === 'boolean') {
               next.useHardcodedVisualizer = payload.useHardcodedVisualizer;
             }
+            if (typeof payload.useHardcodedCustomArtworks === 'boolean') {
+              next.useHardcodedCustomArtworks = payload.useHardcodedCustomArtworks;
+            }
+            if (typeof payload.useHardcodedCatalogue === 'boolean') {
+              next.useHardcodedCatalogue = payload.useHardcodedCatalogue;
+            }
             if (payload.counts) next.counts = payload.counts;
-            if (payload.catalogue) next.catalogue = payload.catalogue;
-            if (payload.workshops) next.workshops = payload.workshops;
+            if (payload.catalogue) {
+              next.catalogue = {
+                ...next.catalogue,
+                ...payload.catalogue,
+              };
+            }
+            if (payload.workshops) {
+              next.workshops = {
+                ...next.workshops,
+                ...payload.workshops,
+                config: payload.workshops.config ?? next.workshops.config ?? structuredClone(SEED_WORKSHOP_CONFIG),
+                events: payload.workshops.events ?? next.workshops.events ?? [],
+                cities: payload.workshops.cities ?? next.workshops.cities ?? [],
+              };
+            }
             if (payload.workshopRegistrations) {
               next.workshopRegistrations = payload.workshopRegistrations;
             }
@@ -801,7 +845,7 @@ export function AdminWorkspace() {
     if (sub === 'groups') return ['groups'];
     if (sub === 'themes') return ['themes', 'groups'];
     if (sub === 'subtypes') return ['subtypes', 'groups', 'themes'];
-    if (sub === 'custom_categories') return ['custom_categories'];
+    if (sub === 'custom_categories') return ['custom_categories', 'groups'];
     return ['sizes'];
   }, []);
 
@@ -842,6 +886,7 @@ export function AdminWorkspace() {
     if (!isAuthorizedStaff) return;
     if (tab === 'catalogue') {
       void loadCatalogueParts(cataloguePartsForSubTab(catalogueSubTab), false);
+      void loadSections(['settings'], false);
       return;
     }
     if (tab === 'launch') {
@@ -937,6 +982,8 @@ export function AdminWorkspace() {
         await deleteDocDirectToFirestore('contactMessages', targetId);
       } else if (resource === 'enquiries' && targetId) {
         await deleteDocDirectToFirestore('enquiries', targetId);
+      } else if (resource === 'workshop-registrations' && targetId) {
+        await deleteDocDirectToFirestore('workshopRegistrations', targetId);
       } else if (resource === 'orders' && targetId) {
         await deleteOrderDirectToFirestore(targetId);
       }
@@ -1505,14 +1552,16 @@ export function AdminWorkspace() {
     await loadSections(['media-assets'], true);
   };
 
-  const handleToggleSettingFlag = async (
+  const executeToggleSettingFlag = async (
     key:
       | 'useDefaultSettingsRule'
       | 'useHardcodedAbout'
       | 'useHardcodedReels'
       | 'useHardcodedJournalCopy'
       | 'useHardcodedHero'
-      | 'useHardcodedVisualizer',
+      | 'useHardcodedVisualizer'
+      | 'useHardcodedCustomArtworks'
+      | 'useHardcodedCatalogue',
     enabled: boolean,
     label: string
   ) => {
@@ -1548,6 +1597,33 @@ export function AdminWorkspace() {
     } finally {
       setSavingSettings(false);
     }
+  };
+
+  const handleToggleSettingFlag = (
+    key:
+      | 'useDefaultSettingsRule'
+      | 'useHardcodedAbout'
+      | 'useHardcodedReels'
+      | 'useHardcodedJournalCopy'
+      | 'useHardcodedHero'
+      | 'useHardcodedVisualizer'
+      | 'useHardcodedCustomArtworks'
+      | 'useHardcodedCatalogue',
+    enabled: boolean,
+    label: string
+  ) => {
+    if (!data || savingSettings) return;
+    setConfirmAction({
+      title: enabled
+        ? `Warning: Turn OFF Firebase for ${label}?`
+        : `Switch ${label} to Firebase mode?`,
+      message: enabled
+        ? `Warning! You are switching "${label}" from live Firebase data to Hardcoded mode. The public website will stop showing your live Firestore edits and display built-in hardcoded defaults instead until you turn Firebase back ON. (Your saved Firestore data will NOT be deleted.)`
+        : `This will save "${label}" in Firebase mode so the live website displays your saved Firestore data.`,
+      confirmLabel: enabled ? 'Yes, Switch to Hardcoded' : 'Confirm & Save',
+      tone: enabled ? 'danger' : 'default',
+      onConfirm: () => executeToggleSettingFlag(key, enabled, label),
+    });
   };
 
   const handleToggleDefaultRule = (enabled: boolean) => {
@@ -1607,6 +1683,8 @@ export function AdminWorkspace() {
       useHardcodedJournalCopy: data.useHardcodedJournalCopy !== false,
       useHardcodedHero: data.useHardcodedHero !== false,
       useHardcodedVisualizer: data.useHardcodedVisualizer !== false,
+      useHardcodedCustomArtworks: data.useHardcodedCustomArtworks === true,
+      useHardcodedCatalogue: data.useHardcodedCatalogue === true,
     };
     setData((prev) =>
       prev
@@ -1843,7 +1921,10 @@ export function AdminWorkspace() {
   const canHardDelete = data?.actor.role === 'owner';
 
   const openDeleteModal = (
-    target: { kind: 'enquiry'; record: EnquiryRecord } | { kind: 'order'; record: OrderWithExtras }
+    target:
+      | { kind: 'enquiry'; record: EnquiryRecord }
+      | { kind: 'workshop_registration'; record: WorkshopRegistrationRecord }
+      | { kind: 'order'; record: OrderWithExtras }
   ) => {
     setDeleteTarget(target);
     setDeleteStep(1);
@@ -1875,6 +1956,22 @@ export function AdminWorkspace() {
             : prev
         );
         notify(`Enquiry for ${deleteTarget.record.customerName} permanently deleted.`);
+      } else if (deleteTarget.kind === 'workshop_registration') {
+        const id = deleteTarget.record.id;
+        await postAdmin('workshop-registrations', { id }, 'DELETE');
+        setData((prev) =>
+          prev
+            ? {
+                ...prev,
+                workshopRegistrations: (prev.workshopRegistrations || []).filter(
+                  (r) => r.id !== id
+                ),
+              }
+            : prev
+        );
+        notify(
+          `Workshop registration for ${deleteTarget.record.customerName} permanently deleted.`
+        );
       } else {
         const id = deleteTarget.record.id;
         const ref = deleteTarget.record.orderRef;
@@ -2259,14 +2356,22 @@ export function AdminWorkspace() {
                       <h2 className="font-display text-2xl text-[var(--rca-ink)]">Quick Actions</h2>
                       <button
                         type="button"
-                        onClick={async () => {
-                          try {
-                            await postAdmin('seed', {});
-                            notify('Catalogue records synced.');
-                          } catch (err: unknown) {
-                            setError(err instanceof Error ? err.message : 'Unable to sync');
-                          }
-                        }}
+                        onClick={() =>
+                          setConfirmAction({
+                            title: 'Sync Seed Data?',
+                            message:
+                              'This will write default catalogue seed records to the database. Continue?',
+                            confirmLabel: 'Yes, Sync Data',
+                            onConfirm: async () => {
+                              try {
+                                await postAdmin('seed', {});
+                                notify('Catalogue records synced.');
+                              } catch (err: unknown) {
+                                setError(err instanceof Error ? err.message : 'Unable to sync');
+                              }
+                            },
+                          })
+                        }
                         className="rca-btn-secondary rounded-xl px-4 py-1.5 text-[10px]"
                       >
                         Sync Seed Data
@@ -2535,16 +2640,31 @@ export function AdminWorkspace() {
                             <select
                               value={enq.status}
                               aria-label={`Change status for ${enq.customerName}`}
-                              onChange={async (e) => {
-                                try {
-                                  await postAdmin('enquiries', {
-                                    id: enq.id,
-                                    status: e.target.value as EnquiryRecord['status'],
-                                  });
-                                  notify(`Enquiry marked as ${e.target.value.replace(/_/g, ' ')}.`);
-                                } catch (err: unknown) {
-                                  setError(err instanceof Error ? err.message : 'Unable to update enquiry');
-                                }
+                              onChange={(e) => {
+                                const nextStatus = e.target.value as EnquiryRecord['status'];
+                                if (nextStatus === enq.status) return;
+                                setConfirmAction({
+                                  title: 'Update Enquiry Status?',
+                                  message: `Change status for "${enq.customerName}" from "${enq.status.replace(/_/g, ' ')}" to "${nextStatus.replace(/_/g, ' ')}"?`,
+                                  confirmLabel: 'Confirm & Save',
+                                  onConfirm: async () => {
+                                    try {
+                                      await postAdmin('enquiries', {
+                                        id: enq.id,
+                                        status: nextStatus,
+                                      });
+                                      notify(
+                                        `Enquiry marked as ${nextStatus.replace(/_/g, ' ')}.`
+                                      );
+                                    } catch (err: unknown) {
+                                      setError(
+                                        err instanceof Error
+                                          ? err.message
+                                          : 'Unable to update enquiry'
+                                      );
+                                    }
+                                  },
+                                });
                               }}
                               className="border border-[var(--rca-border-strong)] px-2.5 py-2 text-xs"
                             >
@@ -2806,18 +2926,32 @@ export function AdminWorkspace() {
                                     <select
                                       value={reg.status}
                                       aria-label={`Status for ${reg.customerName}`}
-                                      onChange={async (e) => {
-                                        try {
-                                          await postAdmin('workshop-registrations', {
-                                            id: reg.id,
-                                            status: e.target.value as WorkshopRegistrationStatus,
-                                          });
-                                          notify(`Updated registration for ${reg.customerName}.`);
-                                        } catch (err: unknown) {
-                                          setError(
-                                            err instanceof Error ? err.message : 'Unable to update'
-                                          );
-                                        }
+                                      onChange={(e) => {
+                                        const nextStatus = e.target
+                                          .value as WorkshopRegistrationStatus;
+                                        if (nextStatus === reg.status) return;
+                                        setConfirmAction({
+                                          title: 'Update Workshop Registration Status?',
+                                          message: `Change status for "${reg.customerName}" (${reg.eventTitle}) from "${reg.status}" to "${nextStatus}"?`,
+                                          confirmLabel: 'Confirm & Save',
+                                          onConfirm: async () => {
+                                            try {
+                                              await postAdmin('workshop-registrations', {
+                                                id: reg.id,
+                                                status: nextStatus,
+                                              });
+                                              notify(
+                                                `Updated registration for ${reg.customerName}.`
+                                              );
+                                            } catch (err: unknown) {
+                                              setError(
+                                                err instanceof Error
+                                                  ? err.message
+                                                  : 'Unable to update'
+                                              );
+                                            }
+                                          },
+                                        });
                                       }}
                                       className="border border-[var(--rca-border-strong)] px-2.5 py-1.5"
                                     >
@@ -2888,6 +3022,23 @@ export function AdminWorkspace() {
                                           <MessageCircle className="h-3 w-3" />
                                           <span>WhatsApp</span>
                                         </a>
+                                      )}
+                                      {canHardDelete && (
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            openDeleteModal({
+                                              kind: 'workshop_registration',
+                                              record: reg,
+                                            })
+                                          }
+                                          title="Delete workshop registration permanently (Admin only)"
+                                          aria-label={`Delete workshop registration for ${reg.customerName}`}
+                                          className="inline-flex items-center gap-1 border border-red-500/40 bg-red-500/8 px-2.5 py-1.5 font-ui text-[10px] uppercase tracking-[0.12em] text-[var(--rca-danger)] hover:bg-red-500 hover:text-white transition-colors"
+                                        >
+                                          <Trash2 className="h-3 w-3" />
+                                          <span>Delete</span>
+                                        </button>
                                       )}
                                     </div>
                                   </td>
@@ -3051,12 +3202,29 @@ export function AdminWorkspace() {
                                 )}
                                 <select
                                   value={msg.status}
-                                  onChange={async (e) => {
-                                    await postAdmin('contact-messages', {
-                                      id: msg.id,
-                                      status: e.target.value as ContactMessageStatus,
+                                  onChange={(e) => {
+                                    const nextStatus = e.target.value as ContactMessageStatus;
+                                    if (nextStatus === msg.status) return;
+                                    setConfirmAction({
+                                      title: 'Update Message Status?',
+                                      message: `Change message status for "${msg.customerName}" from "${msg.status}" to "${nextStatus}"?`,
+                                      confirmLabel: 'Confirm & Save',
+                                      onConfirm: async () => {
+                                        try {
+                                          await postAdmin('contact-messages', {
+                                            id: msg.id,
+                                            status: nextStatus,
+                                          });
+                                          notify('Message status updated.');
+                                        } catch (err: unknown) {
+                                          setError(
+                                            err instanceof Error
+                                              ? err.message
+                                              : 'Unable to update message status'
+                                          );
+                                        }
+                                      },
                                     });
-                                    notify('Message status updated.');
                                   }}
                                   className="border border-[var(--rca-border-strong)] px-2.5 py-1.5"
                                 >
@@ -3066,16 +3234,30 @@ export function AdminWorkspace() {
                                 </select>
                                 <button
                                   type="button"
-                                  onClick={async () => {
-                                    try {
-                                      await postAdmin('contact-messages', { id: msg.id }, 'DELETE');
-                                      notify(`Deleted message from "${msg.customerName}".`);
-                                    } catch (err: unknown) {
-                                      setError(
-                                        err instanceof Error ? err.message : 'Unable to delete contact message'
-                                      );
-                                    }
-                                  }}
+                                  onClick={() =>
+                                    setConfirmAction({
+                                      title: 'Delete Contact Message?',
+                                      message: `Permanently delete the message from "${msg.customerName}" (${msg.subject})?`,
+                                      confirmLabel: 'Yes, Delete Message',
+                                      tone: 'danger',
+                                      onConfirm: async () => {
+                                        try {
+                                          await postAdmin(
+                                            'contact-messages',
+                                            { id: msg.id },
+                                            'DELETE'
+                                          );
+                                          notify(`Deleted message from "${msg.customerName}".`);
+                                        } catch (err: unknown) {
+                                          setError(
+                                            err instanceof Error
+                                              ? err.message
+                                              : 'Unable to delete contact message'
+                                          );
+                                        }
+                                      },
+                                    })
+                                  }
                                   aria-label={`Delete message from ${msg.customerName}`}
                                   title="Delete message"
                                   className="border border-red-200 p-1.5 text-[var(--rca-danger)] hover:bg-red-50"
@@ -3242,21 +3424,34 @@ export function AdminWorkspace() {
                             </div>
                             <select
                               value={order.status}
-                              onChange={async (e) => {
-                                try {
-                                  await postAdmin(
-                                    'orders',
-                                    {
-                                      orderId: order.id,
-                                      status: e.target.value as OrderStatus,
-                                      orderSnapshot: order,
-                                    },
-                                    'PATCH'
-                                  );
-                                  notify(`Updated ${order.orderRef} status.`);
-                                } catch (err: unknown) {
-                                  setError(err instanceof Error ? err.message : 'Order status update failed');
-                                }
+                              onChange={(e) => {
+                                const nextStatus = e.target.value as OrderStatus;
+                                if (nextStatus === order.status) return;
+                                setConfirmAction({
+                                  title: `Update Order ${order.orderRef}?`,
+                                  message: `Change status for ${order.orderRef} (${order.customerName}) from "${order.status}" to "${nextStatus}"?`,
+                                  confirmLabel: 'Confirm & Save',
+                                  onConfirm: async () => {
+                                    try {
+                                      await postAdmin(
+                                        'orders',
+                                        {
+                                          orderId: order.id,
+                                          status: nextStatus,
+                                          orderSnapshot: order,
+                                        },
+                                        'PATCH'
+                                      );
+                                      notify(`Updated ${order.orderRef} status.`);
+                                    } catch (err: unknown) {
+                                      setError(
+                                        err instanceof Error
+                                          ? err.message
+                                          : 'Order status update failed'
+                                      );
+                                    }
+                                  },
+                                });
                               }}
                               className="border border-[var(--rca-border-strong)] px-3 py-2 text-xs"
                             >
@@ -3539,21 +3734,32 @@ export function AdminWorkspace() {
                                         />
                                         <button
                                           type="button"
-                                          onClick={async () => {
-                                            try {
-                                              await postAdmin('payments-approve', {
-                                                orderId: order.id,
-                                                paymentId: p.id,
-                                                verificationNote: verifyNotesMap[p.id] || '',
-                                                orderSnapshot: order,
-                                              });
-                                              notify(`Verified & approved payment for ${order.orderRef}.`);
-                                            } catch (err: unknown) {
-                                              setError(
-                                                err instanceof Error ? err.message : 'Approval failed'
-                                              );
-                                            }
-                                          }}
+                                          onClick={() =>
+                                            setConfirmAction({
+                                              title: `Verify & Approve Payment for ${order.orderRef}?`,
+                                              message: `Confirm ₹${p.amountInr.toLocaleString('en-IN')} (UTR: ${p.utrNumber || '—'}) as received and send payment receipt email?`,
+                                              confirmLabel: 'Yes, Verify Payment',
+                                              onConfirm: async () => {
+                                                try {
+                                                  await postAdmin('payments-approve', {
+                                                    orderId: order.id,
+                                                    paymentId: p.id,
+                                                    verificationNote: verifyNotesMap[p.id] || '',
+                                                    orderSnapshot: order,
+                                                  });
+                                                  notify(
+                                                    `Verified & approved payment for ${order.orderRef}.`
+                                                  );
+                                                } catch (err: unknown) {
+                                                  setError(
+                                                    err instanceof Error
+                                                      ? err.message
+                                                      : 'Approval failed'
+                                                  );
+                                                }
+                                              },
+                                            })
+                                          }
                                           className="inline-flex items-center justify-center gap-1 border border-[#1F6E4A] bg-[#1F6E4A] px-3.5 py-1.5 font-ui text-[10px] uppercase tracking-[0.12em] text-white"
                                         >
                                           <Check className="h-3 w-3" />
@@ -3561,23 +3767,33 @@ export function AdminWorkspace() {
                                         </button>
                                         <button
                                           type="button"
-                                          onClick={async () => {
-                                            try {
-                                              await postAdmin('payments-reject', {
-                                                orderId: order.id,
-                                                paymentId: p.id,
-                                                rejectedReason:
-                                                  verifyNotesMap[p.id] ||
-                                                  'Transaction ID & time did not match bank credit',
-                                                orderSnapshot: order,
-                                              });
-                                              notify(`Marked mismatch for ${order.orderRef}.`);
-                                            } catch (err: unknown) {
-                                              setError(
-                                                err instanceof Error ? err.message : 'Reject failed'
-                                              );
-                                            }
-                                          }}
+                                          onClick={() =>
+                                            setConfirmAction({
+                                              title: `Reject Payment for ${order.orderRef}?`,
+                                              message: `Mark ₹${p.amountInr.toLocaleString('en-IN')} (UTR: ${p.utrNumber || '—'}) as mismatch/rejected?`,
+                                              confirmLabel: 'Yes, Reject Payment',
+                                              tone: 'danger',
+                                              onConfirm: async () => {
+                                                try {
+                                                  await postAdmin('payments-reject', {
+                                                    orderId: order.id,
+                                                    paymentId: p.id,
+                                                    rejectedReason:
+                                                      verifyNotesMap[p.id] ||
+                                                      'Transaction ID & time did not match bank credit',
+                                                    orderSnapshot: order,
+                                                  });
+                                                  notify(`Marked mismatch for ${order.orderRef}.`);
+                                                } catch (err: unknown) {
+                                                  setError(
+                                                    err instanceof Error
+                                                      ? err.message
+                                                      : 'Reject failed'
+                                                  );
+                                                }
+                                              },
+                                            })
+                                          }
                                           className="inline-flex items-center justify-center gap-1 border border-red-400 px-3 py-1.5 font-ui text-[10px] uppercase tracking-[0.12em] text-[var(--rca-danger)]"
                                         >
                                           <XCircle className="h-3 w-3" />
@@ -3612,6 +3828,9 @@ export function AdminWorkspace() {
                   onSubTabChange={(sub) => {
                     setCatalogueSubTab(sub);
                     void loadCatalogueParts(cataloguePartsForSubTab(sub), false);
+                    if (sub === 'custom_categories') {
+                      void loadSections(['settings'], false);
+                    }
                   }}
                   onEnsureParts={(parts) => {
                     void loadCatalogueParts(parts, false);
@@ -3652,6 +3871,22 @@ export function AdminWorkspace() {
                   onDeleteCustomCategory={async (id) => {
                     await postAdmin('catalogue', { kind: 'custom_category', id }, 'DELETE');
                   }}
+                  useHardcodedCustomArtworks={data.useHardcodedCustomArtworks === true}
+                  onToggleHardcodedCustomArtworks={(enabled) =>
+                    handleToggleSettingFlag(
+                      'useHardcodedCustomArtworks',
+                      enabled,
+                      'Custom Artworks & Commissions'
+                    )
+                  }
+                  useHardcodedCatalogue={data.useHardcodedCatalogue === true}
+                  onToggleHardcodedCatalogue={(enabled) =>
+                    handleToggleSettingFlag(
+                      'useHardcodedCatalogue',
+                      enabled,
+                      'Catalogue'
+                    )
+                  }
                   onSaveSubtype={async (sub) => {
                     await postAdmin('catalogue', { kind: 'subtype', data: sub });
                   }}
@@ -3660,6 +3895,7 @@ export function AdminWorkspace() {
                   }}
                   onNotify={notify}
                   onError={setError}
+                  onRequestConfirm={(opts) => setConfirmAction(opts)}
                 />
               )}
 
@@ -3715,15 +3951,16 @@ export function AdminWorkspace() {
                   }}
                   onNotify={notify}
                   onError={setError}
+                  onRequestConfirm={(opts) => setConfirmAction(opts)}
                 />
               )}
 
               {/* WORKSHOP EVENTS, CITIES, TIERS, OFFERS & FAQS */}
               {tab === 'workshops' && (
                 <AdminWorkshopsSection
-                  config={data.workshops.config}
+                  config={data.workshops.config || SEED_WORKSHOP_CONFIG}
                   cities={data.workshops.cities || []}
-                  events={data.workshops.events}
+                  events={data.workshops.events || []}
                   registrations={data.workshopRegistrations || []}
                   mediaAssets={data.mediaAssets || []}
                   loadingSubTab={loadingSubTab}
@@ -3764,6 +4001,7 @@ export function AdminWorkspace() {
                   }}
                   notify={notify}
                   setError={(m) => setError(m)}
+                  onRequestConfirm={(opts) => setConfirmAction(opts)}
                 />
               )}
 
@@ -3997,13 +4235,22 @@ export function AdminWorkspace() {
                                 recipients: activeEmailRecipients,
                                 subject: emailSubject,
                                 message: emailBody,
-                              })) as { sentCount?: number; status?: string };
-                              if (
-                                (res.sentCount || 0) === 0 &&
-                                res.status === 'skipped_mailer_not_configured'
-                              ) {
+                              })) as {
+                                sentCount?: number;
+                                failedCount?: number;
+                                status?: string;
+                                error?: string;
+                              };
+                              if ((res.sentCount || 0) === 0) {
                                 setError(
-                                  'SMTP_USER / SMTP_PASS are not configured in .env.local. You can use the "Open in Mail App" button next to Send.'
+                                  res.error ||
+                                    (res.status === 'skipped_mailer_not_configured'
+                                      ? 'SMTP_USER / SMTP_PASS are not configured. You can use the "Open in Mail App" button next to Send.'
+                                      : `Email send failed (${res.status || 'unknown_error'}).`)
+                                );
+                              } else if ((res.failedCount || 0) > 0) {
+                                notify(
+                                  `Email sent to ${res.sentCount} recipient(s), ${res.failedCount} failed.`
                                 );
                               } else {
                                 notify(`Email sent to ${res.sentCount || 0} recipient(s).`);
@@ -5074,11 +5321,11 @@ export function AdminWorkspace() {
                         <label className="block font-ui uppercase tracking-[0.12em] mb-1">
                           Poster Thumbnail URL
                         </label>
-                        <div className="flex gap-2">
+                        <div className="flex flex-wrap gap-2">
                           <input
                             value={newReelThumb}
                             onChange={(e) => setNewReelThumb(e.target.value)}
-                            className="flex-1 border border-[var(--rca-border-strong)] bg-[var(--rca-card)] px-3 py-2"
+                            className="flex-1 min-w-[160px] border border-[var(--rca-border-strong)] bg-[var(--rca-card)] px-3 py-2"
                           />
                           <button
                             type="button"
@@ -5086,8 +5333,32 @@ export function AdminWorkspace() {
                             className="inline-flex items-center gap-1 border border-[var(--rca-gold)] bg-[var(--rca-gold-tint)] px-3 py-2 text-[10px] font-ui uppercase text-[var(--rca-gold-text)] shrink-0"
                           >
                             <Cloud className="h-3.5 w-3.5" />
-                            <span>Select from Cloud</span>
+                            <span>Cloud</span>
                           </button>
+                          <label className="inline-flex items-center gap-1 border border-[var(--rca-border-strong)] bg-[var(--rca-card)] px-3 py-2 text-[10px] font-ui uppercase cursor-pointer shrink-0">
+                            <Upload className="h-3.5 w-3.5" />
+                            <span>{uploadingMedia ? '...' : 'Upload'}</span>
+                            <input
+                              type="file"
+                              accept="image/*"
+                              className="sr-only"
+                              onChange={async (e) => {
+                                const f = e.target.files?.[0];
+                                e.target.value = '';
+                                if (!f) return;
+                                setUploadingMedia(true);
+                                try {
+                                  const res = await uploadViaGoogleDriveApi(f, 'reels');
+                                  setNewReelThumb(res.url);
+                                  notify('Reel poster uploaded to Cloud. Click Add Reel & Save Reels.');
+                                } catch (err: unknown) {
+                                  setError(err instanceof Error ? err.message : 'Upload failed');
+                                } finally {
+                                  setUploadingMedia(false);
+                                }
+                              }}
+                            />
+                          </label>
                         </div>
                       </div>
                     </div>
@@ -5139,8 +5410,76 @@ export function AdminWorkspace() {
                                   }}
                                   className="w-full max-w-md border border-[var(--rca-border)] px-2 py-1 text-[11px]"
                                 />
+                                <div className="flex flex-wrap items-center gap-1.5 pt-1 max-w-xl">
+                                  <input
+                                    value={reel.thumbnailUrl || ''}
+                                    placeholder="Poster Thumbnail URL"
+                                    onChange={(e) => {
+                                      const next = data.siteSettings.reels.map((r) =>
+                                        r.id === reel.id ? { ...r, thumbnailUrl: e.target.value } : r
+                                      );
+                                      setData({
+                                        ...data,
+                                        siteSettings: { ...data.siteSettings, reels: next },
+                                      });
+                                      setSettingsDirty(true);
+                                    }}
+                                    className="flex-1 min-w-[160px] border border-[var(--rca-border)] px-2 py-1 text-[11px]"
+                                  />
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setCloudPickerField({ kind: 'existingReelThumb', reelId: reel.id })
+                                    }
+                                    className="inline-flex items-center gap-1 border border-[var(--rca-gold)] bg-[var(--rca-gold-tint)] px-2 py-1 font-ui text-[9px] uppercase text-[var(--rca-gold-text)]"
+                                  >
+                                    <Cloud className="h-3 w-3" />
+                                    <span>Thumb Cloud</span>
+                                  </button>
+                                  <label className="inline-flex items-center gap-1 border border-[var(--rca-border-strong)] px-2 py-1 font-ui text-[9px] uppercase cursor-pointer hover:border-[var(--rca-gold)]">
+                                    <Upload className="h-3 w-3" />
+                                    <span>Thumb Upload</span>
+                                    <input
+                                      type="file"
+                                      accept="image/*"
+                                      className="sr-only"
+                                      onChange={async (e) => {
+                                        const f = e.target.files?.[0];
+                                        e.target.value = '';
+                                        if (!f) return;
+                                        setUploadingMedia(true);
+                                        try {
+                                          const res = await uploadViaGoogleDriveApi(f, 'reels');
+                                          const next = data.siteSettings.reels.map((r) =>
+                                            r.id === reel.id ? { ...r, thumbnailUrl: res.url } : r
+                                          );
+                                          setData({
+                                            ...data,
+                                            siteSettings: { ...data.siteSettings, reels: next },
+                                          });
+                                          setSettingsDirty(true);
+                                          notify(`Uploaded poster for "${reel.title}". Click Save Reels.`);
+                                        } catch (err: unknown) {
+                                          setError(err instanceof Error ? err.message : 'Upload failed');
+                                        } finally {
+                                          setUploadingMedia(false);
+                                        }
+                                      }}
+                                    />
+                                  </label>
+                                </div>
                               </div>
                               <div className="flex flex-wrap items-center gap-2 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setCloudPickerField({ kind: 'existingReelVideo', reelId: reel.id })
+                                  }
+                                  className="inline-flex items-center gap-1 border border-[var(--rca-gold)] bg-[var(--rca-gold-tint)] px-2.5 py-1.5 font-ui text-[10px] uppercase text-[var(--rca-gold-text)]"
+                                >
+                                  <Cloud className="h-3 w-3" />
+                                  <span>MP4 Cloud</span>
+                                </button>
                                 <label className="inline-flex items-center gap-1 border border-[var(--rca-border-strong)] px-2.5 py-1.5 font-ui text-[10px] uppercase cursor-pointer hover:border-[var(--rca-gold)]">
                                   <Upload className="h-3 w-3" />
                                   <span>{reel.videoUrl ? 'Replace MP4' : 'Upload MP4'}</span>
@@ -5558,6 +5897,7 @@ export function AdminWorkspace() {
                   onSaveSettings={(next, options) =>
                     handleSaveSettings(next, 'Notification & FCM preferences saved.', options)
                   }
+                  onSaveSectionPatch={handleSaveSectionPatch}
                   adminUsers={
                     data.adminUsers && data.adminUsers.length > 0
                       ? data.adminUsers
@@ -5581,66 +5921,110 @@ export function AdminWorkspace() {
                     Launch Schedule (Coming Soon &amp; Draft Collections)
                   </h2>
                   <div className="divide-y divide-[var(--rca-border)]">
-                    {data.catalogue.themes.map((theme) => (
-                      <div
-                        key={theme.id}
-                        className="py-4 grid grid-cols-1 md:grid-cols-12 gap-3 items-center text-xs"
-                      >
-                        <div className="md:col-span-4">
-                          <p className="font-display text-lg text-[var(--rca-ink)]">{theme.name}</p>
-                          <p className="text-[var(--rca-ink-muted)]">Status: {theme.status}</p>
-                        </div>
-                        <div className="md:col-span-4">
-                          <input
-                            type="datetime-local"
-                            value={theme.launch.launchAt ? theme.launch.launchAt.slice(0, 16) : ''}
-                            onChange={async (e) => {
-                              try {
-                                const val = e.target.value ? `${e.target.value}:00+05:30` : null;
-                                await postAdmin('catalogue', {
-                                  kind: 'theme',
-                                  data: {
-                                    ...theme,
-                                    launch: {
-                                      ...theme.launch,
-                                      launchAt: val,
-                                      countdown: Boolean(val),
-                                    },
+                    {data.catalogue.themes.map((theme) => {
+                      const originalLaunchAt = theme.launch.launchAt
+                        ? theme.launch.launchAt.slice(0, 16)
+                        : '';
+                      const draft = launchDrafts[theme.id] || {
+                        launchAt: originalLaunchAt,
+                        status: theme.status,
+                      };
+                      const isDirty =
+                        draft.launchAt !== originalLaunchAt || draft.status !== theme.status;
+                      return (
+                        <div
+                          key={theme.id}
+                          className="py-4 grid grid-cols-1 md:grid-cols-12 gap-3 items-center text-xs"
+                        >
+                          <div className="md:col-span-4">
+                            <p className="font-display text-lg text-[var(--rca-ink)]">
+                              {theme.name}
+                            </p>
+                            <p className="text-[var(--rca-ink-muted)]">
+                              Status: {theme.status}
+                              {isDirty ? ' · Unsaved changes' : ''}
+                            </p>
+                          </div>
+                          <div className="md:col-span-4">
+                            <input
+                              type="datetime-local"
+                              value={draft.launchAt}
+                              onChange={(e) =>
+                                setLaunchDrafts((prev) => ({
+                                  ...prev,
+                                  [theme.id]: { ...draft, launchAt: e.target.value },
+                                }))
+                              }
+                              className="w-full border border-[var(--rca-border-strong)] px-2.5 py-1.5"
+                            />
+                          </div>
+                          <div className="md:col-span-4 flex items-center justify-end gap-2">
+                            <select
+                              value={draft.status}
+                              onChange={(e) =>
+                                setLaunchDrafts((prev) => ({
+                                  ...prev,
+                                  [theme.id]: {
+                                    ...draft,
+                                    status: e.target.value as EntityStatus,
                                   },
-                                });
-                                notify(`Updated launch schedule for ${theme.name}`);
-                              } catch (err: unknown) {
-                                setError(err instanceof Error ? err.message : 'Unable to update');
+                                }))
                               }
-                            }}
-                            className="w-full border border-[var(--rca-border-strong)] px-2.5 py-1.5"
-                          />
-                        </div>
-                        <div className="md:col-span-4 flex items-center justify-end">
-                          <select
-                            value={theme.status}
-                            onChange={async (e) => {
-                              try {
-                                await postAdmin('catalogue', {
-                                  kind: 'theme',
-                                  data: { ...theme, status: e.target.value as EntityStatus },
-                                });
-                                notify(`Updated ${theme.name} status`);
-                              } catch (err: unknown) {
-                                setError(err instanceof Error ? err.message : 'Unable to update');
+                              className="border border-[var(--rca-border-strong)] px-2.5 py-1.5"
+                            >
+                              {['draft', 'coming_soon', 'live', 'hidden', 'archived'].map((st) => (
+                                <option key={st} value={st}>
+                                  {st}
+                                </option>
+                              ))}
+                            </select>
+                            <button
+                              type="button"
+                              disabled={!isDirty}
+                              onClick={() =>
+                                setConfirmAction({
+                                  title: `Save Launch Schedule for "${theme.name}"?`,
+                                  message: `Set status to "${draft.status}" and launch date to "${draft.launchAt || 'None'}"?`,
+                                  confirmLabel: 'Confirm & Save',
+                                  onConfirm: async () => {
+                                    try {
+                                      const val = draft.launchAt
+                                        ? `${draft.launchAt}:00+05:30`
+                                        : null;
+                                      await postAdmin('catalogue', {
+                                        kind: 'theme',
+                                        data: {
+                                          ...theme,
+                                          status: draft.status,
+                                          launch: {
+                                            ...theme.launch,
+                                            launchAt: val,
+                                            countdown: Boolean(val),
+                                          },
+                                        },
+                                      });
+                                      setLaunchDrafts((prev) => {
+                                        const next = { ...prev };
+                                        delete next[theme.id];
+                                        return next;
+                                      });
+                                      notify(`Saved launch schedule for ${theme.name}`);
+                                    } catch (err: unknown) {
+                                      setError(
+                                        err instanceof Error ? err.message : 'Unable to update'
+                                      );
+                                    }
+                                  },
+                                })
                               }
-                            }}
-                            className="border border-[var(--rca-border-strong)] px-2.5 py-1.5"
-                          >
-                            {['draft', 'coming_soon', 'live', 'hidden', 'archived'].map((st) => (
-                              <option key={st} value={st}>
-                                {st}
-                              </option>
-                            ))}
-                          </select>
+                              className="rca-btn-primary px-3.5 py-1.5 text-[10px] disabled:opacity-40"
+                            >
+                              Save
+                            </button>
+                          </div>
                         </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 </div>
               )}
@@ -6239,14 +6623,19 @@ export function AdminWorkspace() {
           onClose={() => setCloudPickerField(null)}
           mediaAssets={data.mediaAssets || []}
           accept={
-            cloudPickerField?.kind === 'heroVideo' || cloudPickerField?.kind === 'reelVideo'
+            cloudPickerField?.kind === 'heroVideo' ||
+            cloudPickerField?.kind === 'reelVideo' ||
+            cloudPickerField?.kind === 'existingReelVideo'
               ? 'video'
               : 'image'
           }
           uploadFolder={
             cloudPickerField?.kind === 'heroVideo'
               ? 'hero-media'
-              : cloudPickerField?.kind === 'reelVideo' || cloudPickerField?.kind === 'reelThumb'
+              : cloudPickerField?.kind === 'reelVideo' ||
+                cloudPickerField?.kind === 'reelThumb' ||
+                cloudPickerField?.kind === 'existingReelVideo' ||
+                cloudPickerField?.kind === 'existingReelThumb'
               ? 'reels'
               : 'catalogue'
           }
@@ -6284,6 +6673,26 @@ export function AdminWorkspace() {
             } else if (cloudPickerField.kind === 'reelThumb') {
               setNewReelThumb(asset.url);
               notify('Reel poster thumbnail selected from Cloud.');
+            } else if (cloudPickerField.kind === 'existingReelVideo') {
+              const next = data.siteSettings.reels.map((r) =>
+                r.id === cloudPickerField.reelId ? { ...r, videoUrl: asset.url } : r
+              );
+              setData({
+                ...data,
+                siteSettings: { ...data.siteSettings, reels: next },
+              });
+              setSettingsDirty(true);
+              notify('Reel video selected from Cloud. Click Save Reels.');
+            } else if (cloudPickerField.kind === 'existingReelThumb') {
+              const next = data.siteSettings.reels.map((r) =>
+                r.id === cloudPickerField.reelId ? { ...r, thumbnailUrl: asset.url } : r
+              );
+              setData({
+                ...data,
+                siteSettings: { ...data.siteSettings, reels: next },
+              });
+              setSettingsDirty(true);
+              notify('Reel poster selected from Cloud. Click Save Reels.');
             } else if (cloudPickerField.kind === 'visualizerItem') {
               const next = [...(data.siteSettings.visualizerItems || [])];
               if (next[cloudPickerField.index]) {
@@ -6328,6 +6737,8 @@ export function AdminWorkspace() {
                 >
                   {deleteTarget.kind === 'enquiry'
                     ? 'Delete Catalogue Enquiry?'
+                    : deleteTarget.kind === 'workshop_registration'
+                    ? 'Delete Workshop Registration?'
                     : `Delete Order ${deleteTarget.record.orderRef}?`}
                 </h2>
               </div>
@@ -6362,6 +6773,29 @@ export function AdminWorkspace() {
                       .join(', ')}
                   </p>
                 )}
+                {deleteTarget.record.linkedOrderRef && (
+                  <p className="pt-1 font-medium text-amber-700">
+                    Note: Linked order {deleteTarget.record.linkedOrderRef} will remain untouched
+                    unless deleted separately.
+                  </p>
+                )}
+              </div>
+            ) : deleteTarget.kind === 'workshop_registration' ? (
+              <div className="rounded-xl border border-[var(--rca-border)] bg-[var(--rca-canvas-warm)] p-4 text-xs space-y-1.5">
+                <p>
+                  <strong>Participant:</strong> {deleteTarget.record.customerName}
+                </p>
+                <p>
+                  <strong>Workshop:</strong> {deleteTarget.record.eventTitle} (
+                  {deleteTarget.record.workshopType})
+                </p>
+                <p>
+                  <strong>Contact:</strong> {deleteTarget.record.whatsappNumber}
+                  {deleteTarget.record.email ? ` · ${deleteTarget.record.email}` : ''}
+                </p>
+                <p>
+                  <strong>Status:</strong> {deleteTarget.record.status}
+                </p>
                 {deleteTarget.record.linkedOrderRef && (
                   <p className="pt-1 font-medium text-amber-700">
                     Note: Linked order {deleteTarget.record.linkedOrderRef} will remain untouched
@@ -6408,8 +6842,11 @@ export function AdminWorkspace() {
                     className="mt-0.5 h-4 w-4 accent-red-600"
                   />
                   <span>
-                    I understand this {deleteTarget.kind} will be permanently deleted from the
-                    database and cannot be recovered.
+                    I understand this{' '}
+                    {deleteTarget.kind === 'workshop_registration'
+                      ? 'workshop registration'
+                      : deleteTarget.kind}{' '}
+                    will be permanently deleted from the database and cannot be recovered.
                   </span>
                 </label>
 
@@ -6466,6 +6903,8 @@ export function AdminWorkspace() {
                     <strong>
                       {deleteTarget.kind === 'order'
                         ? deleteTarget.record.orderRef
+                        : deleteTarget.kind === 'workshop_registration'
+                        ? `${deleteTarget.record.customerName}'s workshop registration`
                         : `${deleteTarget.record.customerName}'s enquiry`}
                     </strong>{' '}
                     and cannot be undone.
@@ -6495,6 +6934,95 @@ export function AdminWorkspace() {
                 </div>
               </div>
             )}
+          </div>
+        </div>
+      )}
+
+      {/* Generic Re-Asking Confirmation Modal for Admin Dashboard Changes */}
+      {confirmAction && (
+        <div
+          role="alertdialog"
+          aria-modal="true"
+          aria-labelledby="rca-confirm-action-title"
+          className="fixed inset-0 z-[95] flex items-center justify-center bg-black/70 p-4 backdrop-blur-xs"
+          onClick={() => {
+            if (!runningConfirmAction) setConfirmAction(null);
+          }}
+        >
+          <div
+            className={`w-full max-w-md rounded-2xl border bg-[var(--rca-card)] p-6 shadow-2xl space-y-4 ${
+              confirmAction.tone === 'danger'
+                ? 'border-red-500/50'
+                : 'border-[var(--rca-gold)]/60'
+            }`}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="space-y-1">
+                <span
+                  className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 font-ui text-[10px] uppercase tracking-[0.16em] font-semibold ${
+                    confirmAction.tone === 'danger'
+                      ? 'border-red-500/40 bg-red-500/10 text-[var(--rca-danger)]'
+                      : 'border-amber-500/40 bg-amber-500/10 text-amber-600'
+                  }`}
+                >
+                  <AlertTriangle className="h-3.5 w-3.5" />
+                  Confirm Action
+                </span>
+                <h2
+                  id="rca-confirm-action-title"
+                  className="font-display text-2xl text-[var(--rca-ink)]"
+                >
+                  {confirmAction.title}
+                </h2>
+              </div>
+              <button
+                type="button"
+                disabled={runningConfirmAction}
+                onClick={() => setConfirmAction(null)}
+                aria-label="Close confirmation dialog"
+                className="p-1 text-[var(--rca-ink-muted)] hover:text-[var(--rca-ink)]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <p className="text-xs text-[var(--rca-ink-secondary)] leading-relaxed">
+              {confirmAction.message}
+            </p>
+
+            <div className="flex justify-end gap-2.5 pt-1">
+              <button
+                type="button"
+                disabled={runningConfirmAction}
+                onClick={() => setConfirmAction(null)}
+                className="rca-btn-secondary px-4 py-2 text-xs"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={runningConfirmAction}
+                onClick={async () => {
+                  setRunningConfirmAction(true);
+                  try {
+                    await confirmAction.onConfirm();
+                    setConfirmAction(null);
+                  } finally {
+                    setRunningConfirmAction(false);
+                  }
+                }}
+                className={
+                  confirmAction.tone === 'danger'
+                    ? 'inline-flex items-center gap-1.5 border border-red-600 bg-red-600 px-5 py-2 font-ui text-xs uppercase tracking-[0.14em] text-white hover:bg-red-700 disabled:opacity-50'
+                    : 'rca-btn-primary px-5 py-2 text-xs disabled:opacity-50'
+                }
+              >
+                {runningConfirmAction
+                  ? 'Saving...'
+                  : confirmAction.confirmLabel || 'Confirm & Save'}
+              </button>
+            </div>
           </div>
         </div>
       )}

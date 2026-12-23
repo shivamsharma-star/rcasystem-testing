@@ -54,6 +54,13 @@ interface AdminWorkshopsSectionProps {
   onOpenRegistrationsForEvent: (eventId: string) => void;
   notify: (msg: string) => void;
   setError: (msg: string) => void;
+  onRequestConfirm?: (opts: {
+    title: string;
+    message: string;
+    confirmLabel?: string;
+    tone?: 'default' | 'danger';
+    onConfirm: () => Promise<void>;
+  }) => void;
 }
 
 const DEFAULT_FORMAT_CARDS: WorkshopFormatCard[] = [
@@ -97,7 +104,21 @@ export function AdminWorkshopsSection({
   onOpenRegistrationsForEvent,
   notify,
   setError,
+  onRequestConfirm,
 }: AdminWorkshopsSectionProps) {
+  const askConfirm = (opts: {
+    title: string;
+    message: string;
+    confirmLabel?: string;
+    tone?: 'default' | 'danger';
+    onConfirm: () => Promise<void>;
+  }) => {
+    if (onRequestConfirm) {
+      onRequestConfirm(opts);
+    } else if (typeof window === 'undefined' || window.confirm(`${opts.title}\n\n${opts.message}`)) {
+      void opts.onConfirm();
+    }
+  };
   const [subTab, setSubTab] = useState<WorkshopSubTab>('events');
   const [savingConfig, setSavingConfig] = useState(false);
   const [savingEvent, setSavingEvent] = useState(false);
@@ -145,7 +166,7 @@ export function AdminWorkshopsSection({
   });
 
   const formatCards: WorkshopFormatCard[] =
-    config.formatCards && config.formatCards.length > 0
+    config?.formatCards && config.formatCards.length > 0
       ? config.formatCards
       : DEFAULT_FORMAT_CARDS;
 
@@ -765,14 +786,21 @@ export function AdminWorkshopsSection({
             >
               <button
                 type="button"
-                onClick={async () => {
-                  try {
-                    await onSaveCity({ ...c, active: !c.active });
-                    notify(`Updated city "${c.name}".`);
-                  } catch (err) {
-                    setError(err instanceof Error ? err.message : 'Unable to update city');
-                  }
-                }}
+                onClick={() =>
+                  askConfirm({
+                    title: `${c.active ? 'Deactivate' : 'Activate'} City "${c.name}"?`,
+                    message: `Save "${c.name}" as ${c.active ? 'inactive' : 'active'} for workshop tours?`,
+                    confirmLabel: 'Confirm & Save',
+                    onConfirm: async () => {
+                      try {
+                        await onSaveCity({ ...c, active: !c.active });
+                        notify(`Updated city "${c.name}".`);
+                      } catch (err) {
+                        setError(err instanceof Error ? err.message : 'Unable to update city');
+                      }
+                    },
+                  })
+                }
                 className={c.active ? 'font-medium text-[var(--rca-ink)]' : 'line-through text-[var(--rca-ink-muted)]'}
                 title="Toggle active city"
               >
@@ -781,14 +809,22 @@ export function AdminWorkshopsSection({
               </button>
               <button
                 type="button"
-                onClick={async () => {
-                  try {
-                    await onDeleteCity(c.id);
-                    notify(`Deleted city "${c.name}".`);
-                  } catch (err) {
-                    setError(err instanceof Error ? err.message : 'Unable to delete city');
-                  }
-                }}
+                onClick={() =>
+                  askConfirm({
+                    title: `Delete City "${c.name}"?`,
+                    message: `This will remove "${c.name}" from workshop tour cities. Are you sure?`,
+                    confirmLabel: 'Yes, Delete',
+                    tone: 'danger',
+                    onConfirm: async () => {
+                      try {
+                        await onDeleteCity(c.id);
+                        notify(`Deleted city "${c.name}".`);
+                      } catch (err) {
+                        setError(err instanceof Error ? err.message : 'Unable to delete city');
+                      }
+                    },
+                  })
+                }
                 className="text-[var(--rca-danger)] hover:opacity-75"
                 aria-label={`Delete city ${c.name}`}
               >
@@ -1069,13 +1105,26 @@ export function AdminWorkshopsSection({
                   </button>
                   <select
                     value={ev.status}
-                    onChange={async (e) => {
-                      try {
-                        await onSaveEvent({ ...ev, status: e.target.value as EntityStatus });
-                        notify(`Updated ${ev.title} status`);
-                      } catch (err) {
-                        setError(err instanceof Error ? err.message : 'Unable to update workshop status');
-                      }
+                    onChange={(e) => {
+                      const nextStatus = e.target.value as EntityStatus;
+                      if (nextStatus === ev.status) return;
+                      askConfirm({
+                        title: `Update Workshop Status?`,
+                        message: `Change status for "${ev.title}" from "${ev.status}" to "${nextStatus}"?`,
+                        confirmLabel: 'Confirm & Save',
+                        onConfirm: async () => {
+                          try {
+                            await onSaveEvent({ ...ev, status: nextStatus });
+                            notify(`Updated ${ev.title} status`);
+                          } catch (err) {
+                            setError(
+                              err instanceof Error
+                                ? err.message
+                                : 'Unable to update workshop status'
+                            );
+                          }
+                        },
+                      });
                     }}
                     className="rounded-lg border border-[var(--rca-border-strong)] px-2.5 py-1.5"
                   >
@@ -1087,14 +1136,24 @@ export function AdminWorkshopsSection({
                   </select>
                   <button
                     type="button"
-                    onClick={async () => {
-                      try {
-                        await onDeleteEvent(ev.id);
-                        notify(`Deleted workshop "${ev.title}".`);
-                      } catch (err) {
-                        setError(err instanceof Error ? err.message : 'Unable to delete workshop');
-                      }
-                    }}
+                    onClick={() =>
+                      askConfirm({
+                        title: `Delete Workshop "${ev.title}"?`,
+                        message: `This will permanently delete "${ev.title}". Are you sure?`,
+                        confirmLabel: 'Yes, Delete',
+                        tone: 'danger',
+                        onConfirm: async () => {
+                          try {
+                            await onDeleteEvent(ev.id);
+                            notify(`Deleted workshop "${ev.title}".`);
+                          } catch (err) {
+                            setError(
+                              err instanceof Error ? err.message : 'Unable to delete workshop'
+                            );
+                          }
+                        },
+                      })
+                    }
                     className="rounded-lg border border-red-200 p-1.5 text-[var(--rca-danger)]"
                     aria-label={`Delete ${ev.title}`}
                   >

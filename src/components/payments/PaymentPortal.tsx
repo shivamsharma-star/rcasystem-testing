@@ -3,9 +3,9 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import QRCode from 'qrcode';
-import { CheckCircle2, Clock, ExternalLink, QrCode, RefreshCw, ShieldCheck } from 'lucide-react';
+import { Check, CheckCircle2, Clock, Copy, ExternalLink, QrCode, RefreshCw, ShieldCheck, Smartphone } from 'lucide-react';
 import type { OrderRecord, PaymentRecord } from '@/types/rca';
-import { buildManualUpiUri } from '@/lib/payments/calculations';
+import { buildManualUpiUri, isValidUpiVpa } from '@/lib/payments/calculations';
 import {
   fetchOrderByRefFromFirestore,
   listOrderPaymentsFromFirestore,
@@ -46,6 +46,7 @@ export function PaymentPortal({
   const [resolvingOrder, setResolvingOrder] = useState(!initialOrder);
   const [payments, setPayments] = useState<PaymentRecord[]>(initialPayments);
   const [qrDataUrl, setQrDataUrl] = useState<string>('');
+  const [copiedVpa, setCopiedVpa] = useState(false);
   const [manualAmount, setManualAmount] = useState<number>(
     Math.max(1, initialOrder?.outstandingInr || initialOrder?.totalInr || 1)
   );
@@ -274,18 +275,43 @@ export function PaymentPortal({
     rzp.open();
   };
 
+  const safeUpiAmount = Math.min(
+    Math.max(1, order?.outstandingInr || order?.totalInr || 1),
+    Math.max(1, Number(manualAmount) || order?.outstandingInr || order?.totalInr || 1)
+  );
+  const upiVpaValid = isValidUpiVpa(upiVpa);
+  const upiAmountValid =
+    Number.isFinite(manualAmount) &&
+    manualAmount >= 1 &&
+    (!order || manualAmount <= order.outstandingInr);
+
   const upiUri = buildManualUpiUri({
     vpa: upiVpa,
     payeeName: upiName,
-    amountInr: manualAmount || order?.outstandingInr || order?.totalInr || 1,
+    amountInr: safeUpiAmount,
     orderRef: order?.orderRef || orderRefFallback || 'RCA',
   });
 
   useEffect(() => {
+    if (!upiVpaValid) {
+      setQrDataUrl('');
+      return;
+    }
     QRCode.toDataURL(upiUri, { width: 260, margin: 2 })
       .then(setQrDataUrl)
       .catch(() => {});
-  }, [upiUri]);
+  }, [upiUri, upiVpaValid]);
+
+  const handleCopyVpa = async () => {
+    if (!upiVpa.trim()) return;
+    try {
+      await navigator.clipboard.writeText(upiVpa.trim());
+      setCopiedVpa(true);
+      window.setTimeout(() => setCopiedVpa(false), 2000);
+    } catch {
+      // Clipboard unavailable
+    }
+  };
 
   const refreshOrder = async () => {
     if (!order) return;
@@ -587,23 +613,75 @@ export function PaymentPortal({
                     </h2>
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-center">
-                    <div className="border border-[var(--rca-border)] bg-[var(--rca-canvas-warm)] p-4 text-center">
-                      {qrDataUrl ? (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-5 items-start">
+                    <div className="border border-[var(--rca-border)] bg-[var(--rca-canvas-warm)] p-4 text-center space-y-3">
+                      {!upiVpaValid ? (
+                        <div className="w-44 h-44 mx-auto flex items-center justify-center border border-dashed border-[var(--rca-border-strong)] bg-white px-3 text-xs text-[var(--rca-danger)]">
+                          UPI ID is not configured yet. Please contact the studio on WhatsApp.
+                        </div>
+                      ) : qrDataUrl ? (
                         // eslint-disable-next-line @next/next/no-img-element
                         <img
                           src={qrDataUrl}
-                          alt={`UPI QR code for ${order.orderRef}`}
-                          className="mx-auto w-44 h-44"
+                          alt={`UPI QR code for ${order.orderRef} — Pay ₹${safeUpiAmount.toLocaleString('en-IN')}`}
+                          className="mx-auto w-44 h-44 rounded bg-white p-1 border border-[var(--rca-border)]"
                         />
                       ) : (
                         <div className="w-44 h-44 mx-auto flex items-center justify-center text-xs text-[var(--rca-ink-muted)]">
                           Generating QR...
                         </div>
                       )}
-                      <p className="mt-2 text-[11px] text-[var(--rca-ink-muted)] break-all">
-                        VPA: {upiVpa}
-                      </p>
+
+                      <div className="flex items-center justify-center gap-1.5 text-[11px] text-[var(--rca-ink-secondary)]">
+                        <span className="break-all font-medium">UPI ID: {upiVpa}</span>
+                        {upiVpaValid && (
+                          <button
+                            type="button"
+                            onClick={handleCopyVpa}
+                            aria-label="Copy UPI ID"
+                            title="Copy UPI ID"
+                            className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded border border-[var(--rca-border-strong)] bg-white text-[var(--rca-ink)] hover:border-[var(--rca-gold)] transition-colors"
+                          >
+                            {copiedVpa ? (
+                              <Check className="h-3 w-3 text-[#1F6E4A]" />
+                            ) : (
+                              <Copy className="h-3 w-3" />
+                            )}
+                          </button>
+                        )}
+                      </div>
+
+                      {upiVpaValid && (
+                        <div className="pt-1 space-y-1.5">
+                          <a
+                            href={upiUri}
+                            aria-label={`Pay ₹${safeUpiAmount.toLocaleString('en-IN')} with UPI App`}
+                            onClick={(e) => {
+                              if (!upiAmountValid) {
+                                e.preventDefault();
+                                setFeedback({
+                                  ok: false,
+                                  text: `Please enter an amount between ₹1 and ₹${order.outstandingInr.toLocaleString('en-IN')}.`,
+                                });
+                                return;
+                              }
+                              trackEvent('upi_app_launch', {
+                                order_ref: order.orderRef,
+                                amount: safeUpiAmount,
+                              });
+                            }}
+                            className="rca-btn-primary w-full py-2.5 px-4 text-xs inline-flex items-center justify-center gap-2 rounded-md"
+                          >
+                            <Smartphone className="h-3.5 w-3.5 shrink-0" />
+                            <span>
+                              Pay ₹{safeUpiAmount.toLocaleString('en-IN')} with UPI App
+                            </span>
+                          </a>
+                          <p className="text-[10px] leading-snug text-[var(--rca-ink-muted)]">
+                            Works with GPay, PhonePe, Paytm &amp; BHIM on mobile. On desktop, scan the QR above.
+                          </p>
+                        </div>
+                      )}
                     </div>
 
                     <div className="space-y-3">
@@ -643,6 +721,11 @@ export function PaymentPortal({
                           onChange={(e) => setManualAmount(Number(e.target.value) || 0)}
                           className="w-full border border-[var(--rca-border-strong)] px-3 py-2 text-sm"
                         />
+                        {!upiAmountValid && (
+                          <p className="mt-1 text-[11px] text-[var(--rca-danger)]">
+                            Enter an amount between ₹1 and ₹{order.outstandingInr.toLocaleString('en-IN')}.
+                          </p>
+                        )}
                       </div>
                       <div className="flex flex-wrap gap-2">
                         <button
@@ -666,12 +749,14 @@ export function PaymentPortal({
                           {order.paidAmountInr > 0 ? '30% Balance' : 'Full Due'}
                         </button>
                       </div>
-                      <a
-                        href={upiUri}
-                        className="block text-center rca-btn-primary py-2.5 text-xs"
-                      >
-                        Open UPI App
-                      </a>
+                      <div className="border-t border-[var(--rca-border)] pt-3 text-[11px] text-[var(--rca-ink-muted)] space-y-1">
+                        <p>
+                          Payee: <span className="font-medium text-[var(--rca-ink)]">{upiName}</span>
+                        </p>
+                        <p>
+                          Order Ref: <span className="font-medium text-[var(--rca-ink)]">{order.orderRef}</span>
+                        </p>
+                      </div>
                     </div>
                   </div>
 

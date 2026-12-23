@@ -13,7 +13,6 @@ import type {
 import { COUNTRIES, getCountryConfig } from '@/data/countries';
 import { suggestLocationFromPincode } from '@/data/pincodes';
 import { useAuth } from '@/components/auth/AuthProvider';
-import { GoogleSignInButton } from '@/components/auth/GoogleSignInButton';
 import { SignInRequiredBanner } from '@/components/auth/SignInRequiredBanner';
 import {
   saveEnquiryDirectToFirestore,
@@ -398,9 +397,6 @@ export function OrderRequestForm({
           >
             Custom artwork
           </button>
-        </div>
-        <div className="shrink-0">
-          <GoogleSignInButton compact />
         </div>
       </div>
 

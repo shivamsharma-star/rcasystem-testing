@@ -16,12 +16,6 @@ const DEFAULT_CATEGORIES = [
   'Studio Updates',
 ];
 
-function isDemoOrTestPost(post: JournalPostRecord): boolean {
-  return /\b(test post|demo post|sample post|lorem ipsum|placeholder)\b/i.test(
-    `${post.title} ${post.slug} ${post.excerpt}`
-  ) || /^(test|demo)\b/i.test(post.title.trim());
-}
-
 function mapToFilter(rawCategory?: string | null): string {
   const cat = (rawCategory || '').toLowerCase();
   if (cat.includes('behind')) return 'Behind the Scenes';
@@ -35,13 +29,12 @@ function mapToFilter(rawCategory?: string | null): string {
 export function JournalExplorerClient({ posts }: { posts: JournalPostRecord[] }) {
   const [selectedCategory, setSelectedCategory] = useState<string>('All');
 
-  const publicPosts = useMemo(() => posts.filter((p) => !isDemoOrTestPost(p)), [posts]);
   const categories = DEFAULT_CATEGORIES;
 
   const filteredPosts = useMemo(() => {
-    if (selectedCategory === 'All') return publicPosts;
-    return publicPosts.filter((p) => mapToFilter(p.category) === selectedCategory);
-  }, [publicPosts, selectedCategory]);
+    if (selectedCategory === 'All') return posts;
+    return posts.filter((p) => mapToFilter(p.category) === selectedCategory);
+  }, [posts, selectedCategory]);
 
   return (
     <div className="space-y-10">

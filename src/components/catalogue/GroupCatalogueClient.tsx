@@ -12,6 +12,8 @@ import type {
   ThemeRecord,
 } from '@/types/rca';
 import { ArtworkCard } from './ArtworkCard';
+import { GalleryImage } from '@/components/ui/GalleryImage';
+import { resolveCustomCategoryImage } from '@/lib/customArtworkDefaults';
 
 interface GroupCatalogueClientProps {
   group: GroupRecord;
@@ -133,33 +135,52 @@ export function GroupCatalogueClient({
           </p>
         </div>
 
-        {/* Expandable Categories for Installations / Bespoke Art */}
+        {/* Expandable Categories with Images for Commissions / Installations / Bespoke Art */}
         {isCustomOrInstallation && customCategories.length > 0 && (
           <section className="mb-14 space-y-4">
-            <h2 className="font-ui text-xs uppercase tracking-[0.2em] text-[var(--rca-ink-muted)] mb-4">
-              Commission Categories
-            </h2>
-            <div className="border-t border-[var(--rca-border)]">
+            <div className="flex items-center justify-between gap-3">
+              <h2 className="font-ui text-xs uppercase tracking-[0.2em] text-[var(--rca-ink-muted)]">
+                Commission Categories
+              </h2>
+              <span className="font-ui text-[10px] uppercase tracking-[0.14em] text-[var(--rca-gold-text)]">
+                {customCategories.length} Disciplines
+              </span>
+            </div>
+            <div className="rounded-2xl border border-[var(--rca-border)] bg-[var(--rca-card)] divide-y divide-[var(--rca-border)] overflow-hidden shadow-xs">
               {customCategories.map((cat) => {
                 const isOpen = expandedCatId === cat.id;
+                const { url: catImage, alt: catAlt } = resolveCustomCategoryImage(cat, artworks);
                 return (
-                  <div key={cat.id} className="border-b border-[var(--rca-border)]">
+                  <div key={cat.id} className="transition-colors hover:bg-[var(--rca-canvas-warm)]/50">
                     <button
                       type="button"
                       aria-expanded={isOpen}
                       onClick={() => setExpandedCatId(isOpen ? null : cat.id)}
-                      className="w-full py-5 flex items-center justify-between text-left gap-4"
+                      className="w-full px-4 sm:px-6 py-4 sm:py-5 flex items-center justify-between text-left gap-4"
                     >
-                      <div>
-                        <h3 className="font-display text-2xl text-[var(--rca-ink)]">{cat.title}</h3>
-                        {cat.subtitle && (
-                          <p className="font-ui text-xs uppercase tracking-[0.14em] text-[var(--rca-gold-text)] mt-1">
-                            {cat.subtitle}
-                          </p>
-                        )}
+                      <div className="flex items-center gap-4 min-w-0">
+                        <div className="relative h-14 w-20 sm:h-16 sm:w-24 shrink-0 overflow-hidden rounded-xl border border-[var(--rca-border)] bg-[var(--rca-surface-muted)]">
+                          <GalleryImage
+                            src={catImage}
+                            alt={catAlt}
+                            fill
+                            sizes="96px"
+                            className="object-cover"
+                          />
+                        </div>
+                        <div className="min-w-0">
+                          <h3 className="font-display text-xl sm:text-2xl text-[var(--rca-ink)] truncate">
+                            {cat.title}
+                          </h3>
+                          {cat.subtitle && (
+                            <p className="font-ui text-[10px] sm:text-xs uppercase tracking-[0.14em] text-[var(--rca-gold-text)] mt-0.5 truncate">
+                              {cat.subtitle}
+                            </p>
+                          )}
+                        </div>
                       </div>
                       <ChevronDown
-                        className={`h-5 w-5 text-[var(--rca-ink-secondary)] transition-transform ${
+                        className={`h-5 w-5 shrink-0 text-[var(--rca-ink-secondary)] transition-transform duration-300 ${
                           isOpen ? 'rotate-180' : ''
                         }`}
                         aria-hidden="true"
@@ -167,36 +188,45 @@ export function GroupCatalogueClient({
                     </button>
 
                     {isOpen && (
-                      <div className="pb-8 grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-                        <div className="lg:col-span-5 relative aspect-[4/3] bg-[var(--rca-surface-muted)] overflow-hidden">
-                          {cat.gallery[0] && (
-                            // eslint-disable-next-line @next/next/no-img-element
-                            <img
-                              src={cat.gallery[0].url}
-                              alt={cat.gallery[0].alt || cat.title}
-                              className="h-full w-full object-cover"
-                            />
-                          )}
+                      <div className="px-4 sm:px-6 pb-7 pt-1 grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8 items-start border-t border-[var(--rca-border)]/60 bg-[var(--rca-canvas-warm)]/35">
+                        <div className="lg:col-span-5 relative aspect-[4/3] rounded-xl border border-[var(--rca-border)] bg-[var(--rca-surface-muted)] overflow-hidden">
+                          <GalleryImage
+                            src={catImage}
+                            alt={catAlt}
+                            fill
+                            sizes="(max-width: 1024px) 100vw, 40vw"
+                            className="object-cover"
+                          />
                         </div>
                         <div className="lg:col-span-7 space-y-4">
                           <p className="text-sm sm:text-base leading-relaxed text-[var(--rca-ink-secondary)]">
                             {cat.description}
                           </p>
-                          <ul className="space-y-1.5 text-sm text-[var(--rca-ink)]">
-                            {cat.highlights.map((h) => (
-                              <li key={h} className="flex items-center gap-2">
-                                <span className="h-1.5 w-1.5 rounded-full bg-[var(--rca-gold)]" />
-                                <span>{h}</span>
-                              </li>
-                            ))}
-                          </ul>
-                          <div className="pt-2">
+                          {cat.highlights.length > 0 && (
+                            <ul className="space-y-1.5 text-sm text-[var(--rca-ink)]">
+                              {cat.highlights.map((h) => (
+                                <li key={h} className="flex items-center gap-2">
+                                  <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--rca-gold)]" />
+                                  <span>{h}</span>
+                                </li>
+                              ))}
+                            </ul>
+                          )}
+                          <div className="pt-2 flex flex-wrap gap-3">
                             <Link
                               href={`/order-request?type=consultation&artwork=${encodeURIComponent(cat.title)}`}
-                              className="rca-btn-primary px-6 py-3 text-xs"
+                              className="rca-btn-primary rounded-full px-6 py-3 text-xs"
                             >
                               Request Consultation
                             </Link>
+                            {cat.exploreHref && (
+                              <Link
+                                href={cat.exploreHref}
+                                className="rca-btn-secondary rounded-full px-6 py-3 text-xs"
+                              >
+                                Explore Works
+                              </Link>
+                            )}
                           </div>
                         </div>
                       </div>
@@ -227,7 +257,7 @@ export function GroupCatalogueClient({
                       setSelectedThemeSlug(e.target.value);
                       setSelectedSubtypeKey('all');
                     }}
-                    className="rounded-xl border border-[var(--rca-border-strong)] bg-white px-3.5 py-2 text-xs font-medium text-[var(--rca-ink)]"
+                    className="rounded-xl border border-[var(--rca-border-strong)] bg-[var(--rca-canvas)] px-3.5 py-2.5 text-xs font-medium text-[var(--rca-ink)]"
                   >
                     <option value="all">All Series &amp; Themes</option>
                     {themes.map((theme) => (
@@ -252,7 +282,7 @@ export function GroupCatalogueClient({
                     id="subtype-filter"
                     value={selectedSubtypeKey}
                     onChange={(e) => setSelectedSubtypeKey(e.target.value)}
-                    className="rounded-xl border border-[var(--rca-border-strong)] bg-white px-3.5 py-2 text-xs font-medium text-[var(--rca-ink)]"
+                    className="rounded-xl border border-[var(--rca-border-strong)] bg-[var(--rca-canvas)] px-3.5 py-2.5 text-xs font-medium text-[var(--rca-ink)]"
                   >
                     <option value="all">All Editions</option>
                     {availableSubtypeOptions.map((opt) => (
@@ -276,7 +306,7 @@ export function GroupCatalogueClient({
                     id="size-filter"
                     value={selectedSizeId}
                     onChange={(e) => setSelectedSizeId(e.target.value)}
-                    className="rounded-xl border border-[var(--rca-border-strong)] bg-white px-3.5 py-2 text-xs font-medium text-[var(--rca-ink)]"
+                    className="rounded-xl border border-[var(--rca-border-strong)] bg-[var(--rca-canvas)] px-3.5 py-2.5 text-xs font-medium text-[var(--rca-ink)]"
                   >
                     <option value="all">All Sizes</option>
                     {configuredSizes.map((s) => (

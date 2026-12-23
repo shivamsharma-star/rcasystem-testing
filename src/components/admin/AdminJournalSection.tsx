@@ -49,6 +49,13 @@ interface AdminJournalSectionProps {
   onDeletePost: (id: string) => Promise<void>;
   onNotify: (msg: string) => void;
   onError: (msg: string) => void;
+  onRequestConfirm?: (opts: {
+    title: string;
+    message: string;
+    confirmLabel?: string;
+    tone?: 'default' | 'danger';
+    onConfirm: () => Promise<void>;
+  }) => void;
 }
 
 function slugify(text: string): string {
@@ -92,7 +99,21 @@ export function AdminJournalSection({
   onDeletePost,
   onNotify,
   onError,
+  onRequestConfirm,
 }: AdminJournalSectionProps) {
+  const askConfirm = (opts: {
+    title: string;
+    message: string;
+    confirmLabel?: string;
+    tone?: 'default' | 'danger';
+    onConfirm: () => Promise<void>;
+  }) => {
+    if (onRequestConfirm) {
+      onRequestConfirm(opts);
+    } else if (typeof window === 'undefined' || window.confirm(`${opts.title}\n\n${opts.message}`)) {
+      void opts.onConfirm();
+    }
+  };
   const [subTab, setSubTab] = useState<JournalSubTab>('posts');
   const [editing, setEditing] = useState<JournalPostRecord | null>(null);
   const [uploading, setUploading] = useState(false);
@@ -466,13 +487,24 @@ export function AdminJournalSection({
                   <select
                     value={post.status}
                     aria-label={`Status for ${post.title}`}
-                    onChange={async (e) => {
-                      try {
-                        await onSavePost({ ...post, status: e.target.value as EntityStatus });
-                        onNotify(`Updated status for "${post.title}".`);
-                      } catch (err: unknown) {
-                        onError(err instanceof Error ? err.message : 'Unable to update status.');
-                      }
+                    onChange={(e) => {
+                      const nextStatus = e.target.value as EntityStatus;
+                      if (nextStatus === post.status) return;
+                      askConfirm({
+                        title: 'Update Journal Status?',
+                        message: `Change status for "${post.title}" from "${post.status}" to "${nextStatus}"?`,
+                        confirmLabel: 'Confirm & Save',
+                        onConfirm: async () => {
+                          try {
+                            await onSavePost({ ...post, status: nextStatus });
+                            onNotify(`Updated status for "${post.title}".`);
+                          } catch (err: unknown) {
+                            onError(
+                              err instanceof Error ? err.message : 'Unable to update status.'
+                            );
+                          }
+                        },
+                      });
                     }}
                     className="border border-[var(--rca-border-strong)] px-2.5 py-1.5"
                   >
@@ -484,14 +516,26 @@ export function AdminJournalSection({
                   </select>
                   <button
                     type="button"
-                    onClick={async () => {
-                      try {
-                        await onDeletePost(post.id);
-                        onNotify(`Deleted journal "${post.title}".`);
-                      } catch (err: unknown) {
-                        onError(err instanceof Error ? err.message : 'Unable to delete journal post.');
-                      }
-                    }}
+                    onClick={() =>
+                      askConfirm({
+                        title: `Delete Journal "${post.title}"?`,
+                        message: `This will permanently delete "${post.title}". Are you sure?`,
+                        confirmLabel: 'Yes, Delete',
+                        tone: 'danger',
+                        onConfirm: async () => {
+                          try {
+                            await onDeletePost(post.id);
+                            onNotify(`Deleted journal "${post.title}".`);
+                          } catch (err: unknown) {
+                            onError(
+                              err instanceof Error
+                                ? err.message
+                                : 'Unable to delete journal post.'
+                            );
+                          }
+                        },
+                      })
+                    }
                     aria-label={`Delete ${post.title}`}
                     className="border border-red-200 p-1.5 text-[var(--rca-danger)] hover:bg-red-50"
                   >

@@ -158,7 +158,7 @@ export function GoogleSignInButton({
   }
 
   return (
-    <div className="flex flex-col items-end">
+    <div className="relative flex flex-col items-end shrink-0">
       <button
         type="button"
         onClick={handleSignIn}
@@ -168,9 +168,9 @@ export function GoogleSignInButton({
             ? 'Sign in with Google'
             : 'Configure NEXT_PUBLIC_FIREBASE_* keys to enable live Google Sign-In'
         }
-        className="inline-flex items-center gap-1.5 rounded-full border border-[var(--rca-border-strong)] bg-[var(--rca-card)] px-3 py-1.5 text-[11px] font-ui uppercase tracking-[0.1em] text-[var(--rca-ink)] hover:border-[var(--rca-gold)] transition-colors disabled:opacity-50 whitespace-nowrap"
+        className="inline-flex items-center gap-1.5 rounded-full border border-[var(--rca-border-strong)] bg-[var(--rca-card)] px-2.5 sm:px-3 py-1.5 text-[10px] sm:text-[11px] font-ui uppercase tracking-[0.06em] sm:tracking-[0.1em] text-[var(--rca-ink)] hover:border-[var(--rca-gold)] transition-colors disabled:opacity-50 whitespace-nowrap"
       >
-        <svg className="h-3.5 w-3.5" viewBox="0 0 24 24" aria-hidden="true">
+        <svg className="h-3.5 w-3.5 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
           <path
             fill="#4285F4"
             d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"
@@ -188,9 +188,13 @@ export function GoogleSignInButton({
             d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z"
           />
         </svg>
-        <span>{busy ? 'Signing in...' : compact ? 'Sign In' : 'Google Sign In'}</span>
+        <span>{busy ? '...' : compact ? 'Sign In' : 'Google Sign In'}</span>
       </button>
-      {error && <span className="mt-1 text-[11px] text-[#9E2A2B]">{error}</span>}
+      {error && (
+        <span className="absolute right-0 top-full mt-1.5 z-50 w-56 max-w-[calc(100vw-2rem)] rounded-lg border border-red-300 bg-[var(--rca-card)] px-2.5 py-1.5 text-[11px] text-[#9E2A2B] shadow-lg">
+          {error}
+        </span>
+      )}
     </div>
   );
 }

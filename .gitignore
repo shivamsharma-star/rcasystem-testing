@@ -5,6 +5,7 @@
 
 # next.js
 /.next/
+/.next-dev/
 /out/
 
 # production
@@ -31,3 +32,6 @@ next-env.d.ts
 /.rca-local-store.json
 # Flutter Application
 /flutterapplication/
+
+# Firebase backup data (contains users/orders/enquiries)
+/firebasebackup/

@@ -2,7 +2,11 @@ import React from 'react';
 import Link from 'next/link';
 import type { Metadata } from 'next';
 import { ArrowRight } from 'lucide-react';
-import { getAllCatalogueData } from '@/lib/firebase/repository';
+import { getAllCatalogueData, getSiteSettings } from '@/lib/firebase/repository';
+import {
+  DEFAULT_CUSTOM_ARTWORK_CARDS,
+  resolveCustomCategoryImage,
+} from '@/lib/customArtworkDefaults';
 import { GalleryImage } from '@/components/ui/GalleryImage';
 
 export const dynamic = 'force-dynamic';
@@ -14,59 +18,27 @@ export const metadata: Metadata = {
   alternates: { canonical: '/custom-artworks' },
 };
 
-const ARCHITECTURAL_CARDS = [
-  {
-    id: 'custom-wall-art',
-    title: 'Custom Wall Art',
-    subtitle: 'Bespoke themes and commissions',
-    imageUrl: '/images/gallery-lotus.svg',
-    href: '/order-request?type=consultation&artwork=Custom%20Wall%20Art',
-    groupSlug: 'bespoke-art',
-  },
-  {
-    id: 'functional-art',
-    title: 'Functional Art',
-    subtitle: 'Tables, mirrors and furniture',
-    imageUrl: '/images/gallery-functional.svg',
-    href: '/collections/functional-art',
-    groupSlug: 'functional-art',
-  },
-  {
-    id: 'installations',
-    title: 'Installations',
-    subtitle: 'Floors, bars, walls and commercial spaces',
-    imageUrl: '/images/gallery-bespoke.svg',
-    href: '/collections/art-installations',
-    groupSlug: 'art-installations',
-  },
-  {
-    id: 'floral-preservation',
-    title: 'Floral Preservation',
-    subtitle: 'Wedding flowers, bouquets and varmalas',
-    imageUrl: '/images/gallery-room-lotus.svg',
-    href: '/order-request?type=consultation&artwork=Floral%20Preservation',
-    groupSlug: 'bespoke-art',
-  },
-  {
-    id: 'memory-preservation',
-    title: 'Memory Preservation',
-    subtitle: 'Personal keepsakes and special moments',
-    imageUrl: '/images/gallery-hero.svg',
-    href: '/order-request?type=consultation&artwork=Memory%20Preservation',
-    groupSlug: 'bespoke-art',
-  },
-  {
-    id: 'bespoke-projects',
-    title: 'Bespoke Projects',
-    subtitle: 'Other residential and commercial work',
-    imageUrl: '/images/gallery-lighting.svg',
-    href: '/order-request?type=consultation&artwork=Bespoke%20Architectural%20Project',
-    groupSlug: 'bespoke-art',
-  },
-];
-
 export default async function CustomArtworksPage() {
-  const { customCategories } = await getAllCatalogueData(false);
+  const [{ customCategories, artworks }, siteSettings] = await Promise.all([
+    getAllCatalogueData(false),
+    getSiteSettings(),
+  ]);
+
+  const useHardcoded = siteSettings.useHardcodedCustomArtworks === true;
+  const firebaseCards = customCategories
+    .filter(
+      (c) =>
+        (c.status === 'live' || c.status === 'coming_soon') &&
+        c.showOnCustomPage !== false
+    )
+    .sort((a, b) => a.order - b.order);
+
+  // Default: Firebase data; fall back to built-in 6 cards only when Hardcoded mode is ON or DB is empty
+  const activeCards = useHardcoded
+    ? DEFAULT_CUSTOM_ARTWORK_CARDS
+    : firebaseCards.length > 0
+    ? firebaseCards
+    : DEFAULT_CUSTOM_ARTWORK_CARDS;
 
   return (
     <div className="bg-[var(--rca-canvas)] py-14 md:py-24">
@@ -101,14 +73,18 @@ export default async function CustomArtworksPage() {
           </div>
         </header>
 
-        {/* 6-Card Architectural Grid (2 rows x 3 columns) */}
+        {/* Commission Disciplines Grid */}
         <section aria-label="Commission Disciplines">
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8">
-            {ARCHITECTURAL_CARDS.map((card, idx) => {
-              const matchedCategory = customCategories.find((c) =>
-                c.title.toLowerCase().includes(card.title.split(' ')[0].toLowerCase())
-              );
-              const imgUrl = matchedCategory?.gallery?.[0]?.url || card.imageUrl;
+            {activeCards.map((card, idx) => {
+              const { url: imgUrl, alt: imgAlt } = resolveCustomCategoryImage(card, artworks);
+              const enquireHref = `/order-request?type=consultation&artwork=${encodeURIComponent(
+                card.title
+              )}`;
+              const exploreHref =
+                card.exploreHref?.trim() ||
+                (card.groupSlug ? `/collections/${card.groupSlug}` : enquireHref);
+              const numberLabel = String(idx + 1).padStart(2, '0');
 
               return (
                 <article
@@ -117,37 +93,37 @@ export default async function CustomArtworksPage() {
                 >
                   <div>
                     <Link
-                      href={card.href}
+                      href={exploreHref}
                       className="block relative aspect-[4/3] overflow-hidden rounded-xl bg-[var(--rca-surface-muted)] mb-5"
                     >
                       <GalleryImage
                         src={imgUrl}
-                        alt={card.title}
+                        alt={imgAlt}
                         fill
                         sizes="(max-width: 768px) 100vw, (max-width: 1024px) 50vw, 33vw"
                         className="object-cover gallery-card-media"
                       />
                     </Link>
                     <p className="font-ui text-[10px] uppercase tracking-[0.2em] text-[var(--rca-gold-text)] mb-1">
-                      0{idx + 1} · Commission Discipline
+                      {numberLabel} · Commission Discipline
                     </p>
                     <h2 className="font-display text-2xl sm:text-3xl text-[var(--rca-ink)]">
                       {card.title}
                     </h2>
                     <p className="mt-1.5 text-sm text-[var(--rca-ink-secondary)]">
-                      {card.subtitle}
+                      {card.subtitle || card.description}
                     </p>
                   </div>
 
                   <div className="mt-5 pt-3 border-t border-[var(--rca-border)] flex items-center justify-between">
                     <Link
-                      href={`/order-request?type=consultation&artwork=${encodeURIComponent(card.title)}`}
+                      href={enquireHref}
                       className="inline-flex items-center gap-2 font-ui text-xs uppercase tracking-[0.16em] text-[var(--rca-ink)] group-hover:text-[var(--rca-gold-text)] transition-colors"
                     >
                       <span>Enquire →</span>
                     </Link>
                     <Link
-                      href={card.href}
+                      href={exploreHref}
                       className="text-xs text-[var(--rca-ink-muted)] hover:text-[var(--rca-ink)] underline underline-offset-4"
                     >
                       Explore Works
