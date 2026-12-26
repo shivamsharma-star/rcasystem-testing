@@ -2,6 +2,7 @@ import React from 'react';
 import Link from 'next/link';
 import type { ArtworkRecord, GroupRecord, SubtypeRecord, ThemeRecord } from '@/types/rca';
 import { GalleryImage } from '@/components/ui/GalleryImage';
+import { getCleanArtworkLabels } from '@/lib/artworkLabels';
 import { FavoriteButton } from './FavoriteButton';
 
 interface ArtworkCardProps {
@@ -21,6 +22,12 @@ export function ArtworkCard({ artwork, theme, group, subtype }: ArtworkCardProps
     alt: artwork.name,
   };
   const resolvedSubtype = subtype?.name || artwork.subtypeName || null;
+  const cleanLabels = getCleanArtworkLabels({
+    artworkName: artwork.name,
+    subtypeName: resolvedSubtype,
+    variationLabel: artwork.variationLabel,
+    sizeCount: artwork.variants.filter((v) => v.sizeInches && !/\b(tbd|tba|pending)\b/i.test(v.sizeInches)).length,
+  });
 
   return (
     <article className="group relative flex flex-col rounded-2xl border border-[var(--rca-border)]/80 hover:border-[var(--rca-gold)]/75 bg-[var(--rca-card)] p-3.5 shadow-xs transition-all duration-300 hover:-translate-y-0.5 hover:shadow-[0_22px_48px_rgba(0,0,0,0.1)]">
@@ -46,9 +53,9 @@ export function ArtworkCard({ artwork, theme, group, subtype }: ArtworkCardProps
             {artwork.launch.ribbon || 'Coming Soon'}
           </span>
         ) : (
-          resolvedSubtype && (
+          cleanLabels.subtypeLabel && (
             <span className="absolute left-4 top-4 border border-[#DFC072]/40 bg-[#111111]/88 backdrop-blur-sm px-2.5 py-1 font-ui text-[10px] uppercase tracking-[0.16em] text-[#DFC072]">
-              {resolvedSubtype}
+              {cleanLabels.subtypeLabel}
             </span>
           )
         )}
@@ -71,19 +78,10 @@ export function ArtworkCard({ artwork, theme, group, subtype }: ArtworkCardProps
               {artwork.name}
             </Link>
           </h3>
-          {(resolvedSubtype || artwork.variationLabel) && (
-            <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-              {resolvedSubtype && (
-                <span className="inline-block border border-[var(--rca-gold)]/45 bg-[var(--rca-gold-tint)]/40 px-2 py-0.5 font-ui text-[10px] uppercase tracking-[0.12em] text-[var(--rca-gold-text)]">
-                  {resolvedSubtype}
-                </span>
-              )}
-              {artwork.variationLabel && artwork.variationLabel !== resolvedSubtype && (
-                <span className="text-xs text-[var(--rca-ink-muted)]">
-                  {artwork.variationLabel}
-                </span>
-              )}
-            </div>
+          {cleanLabels.detailLabel && (
+            <p className="mt-1.5 text-xs text-[var(--rca-ink-muted)]">
+              {cleanLabels.detailLabel}
+            </p>
           )}
         </div>
 

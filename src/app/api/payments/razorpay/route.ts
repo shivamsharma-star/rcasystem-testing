@@ -15,7 +15,7 @@ import {
   createRazorpayDynamicQr,
   createRazorpayOrder,
   createRazorpayPaymentLink,
-  getRazorpayPublicKeyId,
+  resolveRazorpayCredentials,
 } from '@/lib/payments/razorpay';
 import { buildManualUpiUri } from '@/lib/payments/calculations';
 
@@ -58,6 +58,7 @@ export async function POST(request: Request) {
 
     const siteSettings = await getSiteSettings();
     const allowLinkEmail = siteSettings.notificationSettings?.emailUserOnPaymentLink !== false;
+    const rzpCreds = await resolveRazorpayCredentials(bearerToken);
 
     const notifyCustomerWithLink = async (paymentUrl: string) => {
       if (body.sendEmail === false || !allowLinkEmail || !order.customerEmail) return null;
@@ -112,6 +113,7 @@ export async function POST(request: Request) {
           customerEmail: order.customerEmail,
           customerPhone: order.whatsappNumber,
           callbackUrl: `${siteUrl}/pay/${order.orderRef}`,
+          credentials: rzpCreds,
         }),
         createRazorpayOrder({
           orderId: order.id,
@@ -119,6 +121,7 @@ export async function POST(request: Request) {
           paymentId: created.id,
           purpose: parsed.data.purpose,
           amountInr: parsed.data.amountInr,
+          credentials: rzpCreds,
         }).catch(() => null),
         wantQr
           ? createRazorpayDynamicQr({
@@ -128,6 +131,7 @@ export async function POST(request: Request) {
               purpose: parsed.data.purpose,
               amountInr: parsed.data.amountInr,
               customerName: order.customerName,
+              credentials: rzpCreds,
             }).catch(() => null)
           : Promise.resolve(null),
       ]);
@@ -155,7 +159,7 @@ export async function POST(request: Request) {
       const emailResult = await notifyCustomerWithLink(paymentUrl);
       return NextResponse.json({
         payment: created,
-        razorpayKeyId: getRazorpayPublicKeyId() || null,
+        razorpayKeyId: (rzpCreds.configured && rzpCreds.keyId) || null,
         isSimulated: link.isSimulated,
         portalUrl,
         paymentUrl,
@@ -171,6 +175,7 @@ export async function POST(request: Request) {
         purpose: parsed.data.purpose,
         amountInr: parsed.data.amountInr,
         customerName: order.customerName,
+        credentials: rzpCreds,
       });
 
       created.razorpayQrId = qr.id;

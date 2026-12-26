@@ -19,7 +19,8 @@ export default async function AboutPage() {
   const { about, contact, brandLogos, brandName } = settings;
   const adminName = about.adminName?.trim() || 'Richa Chandrawanshi';
   const adminTitle = about.adminTitle?.trim() || '';
-  const adminEyebrow = about.adminSectionEyebrow?.trim() || 'The Artist & Studio';
+  const rawEyebrow = about.adminSectionEyebrow?.trim() || '';
+  const adminEyebrow = /^the artist\s*(?:&|and)\s*studio$/i.test(rawEyebrow) ? '' : rawEyebrow;
   const adminPhotoUrl = about.adminPhotoUrl?.trim() || '/images/gallery-bespoke.svg';
 
   const isPlaceholder = (text: string) => /\[studio note:|pending studio upload|editable in admin/i.test(text);
@@ -46,18 +47,22 @@ export default async function AboutPage() {
           </div>
 
           <div className="lg:col-span-7 space-y-6">
-            <div>
-              <p className="font-ui text-xs uppercase tracking-[0.22em] text-[var(--rca-gold-text)]">
-                {adminEyebrow}
-              </p>
-              <h1 className="mt-2 font-display text-4xl sm:text-5xl text-[var(--rca-ink)]">
-                {adminName}
-              </h1>
-              {adminTitle && (
-                <p className="mt-1 font-ui text-xs uppercase tracking-[0.16em] text-[var(--rca-ink-muted)]">
-                  {adminTitle}
+            <div className="space-y-3">
+              {adminEyebrow && (
+                <p className="font-ui text-[11px] font-medium uppercase tracking-[0.24em] text-[var(--rca-gold-text)] leading-normal">
+                  {adminEyebrow}
                 </p>
               )}
+              <h1 className="font-display text-4xl sm:text-5xl lg:text-[3.5rem] leading-[1.12] tracking-[-0.01em] text-[var(--rca-ink)]">
+                {adminName}
+              </h1>
+              {adminTitle &&
+                (!adminEyebrow || adminTitle.toLowerCase() !== adminEyebrow.toLowerCase()) && (
+                  <p className="pt-1 flex items-center gap-2.5 text-sm sm:text-base font-normal tracking-[0.02em] text-[var(--rca-ink-muted)] leading-relaxed">
+                    <span className="h-px w-6 bg-[var(--rca-gold)] shrink-0" aria-hidden="true" />
+                    <span>{adminTitle}</span>
+                  </p>
+                )}
             </div>
             <div className="space-y-4 text-base leading-relaxed text-[var(--rca-ink-secondary)]">
               {bioParagraphs.map((para, i) => (

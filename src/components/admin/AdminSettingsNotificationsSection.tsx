@@ -5,6 +5,7 @@ import { Bell, CheckCircle2, Mail, QrCode, ShieldCheck, Smartphone, Sparkles } f
 import { requestAndGetAdminFcmToken } from '@/lib/firebase/fcm';
 import { updateClientUserProfileInFirestore } from '@/lib/firebase/clientSync';
 import { isValidUpiVpa } from '@/lib/payments/calculations';
+import { AdminRazorpayConfigCard } from './AdminRazorpayConfigCard';
 import type { NotificationSettings, SiteSettingsHome, UserProfileRecord } from '@/types/rca';
 
 interface AdminSettingsNotificationsSectionProps {
@@ -391,6 +392,13 @@ export function AdminSettingsNotificationsSection({
           Always test the QR code with a ₹1 transfer after changing your UPI ID to confirm the account holder name matches in your UPI app.
         </p>
       </div>
+
+      {/* Runtime Razorpay Credentials (Stored in staff-only Firebase integrations/razorpay) */}
+      <AdminRazorpayConfigCard
+        getAuthHeaders={getAuthHeaders}
+        notify={notify}
+        setError={setError}
+      />
 
       {/* Default Rule Toggle Banner (Zero Firebase Reads/Writes when ON) */}
       <div className="rounded-2xl border border-[var(--rca-gold)]/50 bg-[var(--rca-gold-tint)]/35 p-5 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">

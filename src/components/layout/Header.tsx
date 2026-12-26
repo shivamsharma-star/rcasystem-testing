@@ -10,6 +10,7 @@ import { LanguageSwitcher } from '@/components/i18n/LanguageSwitcher';
 import { useLanguage } from '@/components/i18n/LanguageProvider';
 import { ThemeToggleButton } from './ThemeProvider';
 import { resolveBrandLogo } from '@/lib/mediaUrl';
+import { formatWorkshopDateRange } from '@/lib/workshopDates';
 
 interface HeaderProps {
   groups: GroupRecord[];
@@ -76,7 +77,9 @@ export function Header({ groups, themes, settings, nextWorkshop }: HeaderProps) 
             <span aria-hidden="true">·</span>
             <span translate="no">{nextWorkshop.title}</span>
             <span aria-hidden="true">·</span>
-            <span className="opacity-85">{nextWorkshop.date}</span>
+            <span className="opacity-85">
+              {formatWorkshopDateRange(nextWorkshop.startDate || nextWorkshop.date, nextWorkshop.endDate)}
+            </span>
             <span aria-hidden="true">·</span>
             <span className="underline underline-offset-4">{t('nav_view_dates')} →</span>
           </Link>
@@ -93,25 +96,17 @@ export function Header({ groups, themes, settings, nextWorkshop }: HeaderProps) 
             <>
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
+                key={`hdr-custom-${brandLogo.lightSrc}`}
                 src={brandLogo.lightSrc}
                 alt={brandName}
-                className="h-9 sm:h-10 md:h-11 w-auto max-w-[120px] sm:max-w-[155px] object-contain shrink-0"
+                className="h-9 sm:h-10 md:h-11 w-auto max-w-[165px] object-contain shrink-0"
               />
-              <span className="hidden sm:flex flex-col min-w-0">
-                <span translate="no" className="font-display italic text-base sm:text-lg tracking-[0.02em] text-[var(--rca-ink)] truncate">
-                  {brandName}
-                </span>
-                {settings.brandTagline && (
-                  <span className="hidden xl:block font-ui text-[9px] uppercase tracking-[0.2em] text-[var(--rca-gold-text)] truncate">
-                    {settings.brandTagline}
-                  </span>
-                )}
-              </span>
             </>
           ) : (
             <>
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
+                key={`hdr-light-${brandLogo.lightSrc}`}
                 src={brandLogo.lightSrc}
                 alt={brandName}
                 width={800}
@@ -120,6 +115,7 @@ export function Header({ groups, themes, settings, nextWorkshop }: HeaderProps) 
               />
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
+                key={`hdr-dark-${brandLogo.darkSrc}`}
                 src={brandLogo.darkSrc}
                 alt={brandName}
                 width={800}

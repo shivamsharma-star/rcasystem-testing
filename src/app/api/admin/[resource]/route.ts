@@ -4,7 +4,8 @@ export const dynamic = 'force-dynamic';
 export const revalidate = 0;
 import { getAdminAuth, isFirebaseAdminConfigured, verifyStaffFromRequest } from '@/lib/firebase/admin';
 import { isGoogleDriveConfiguredAsync } from '@/lib/google/drive';
-import { isRazorpayConfigured } from '@/lib/payments/razorpay';
+import { isRazorpayConfiguredAsync } from '@/lib/payments/razorpay';
+import { workshopEventSchema } from '@/lib/validators';
 import {
   sendBulkStudioEmails,
   sendCustomerPaymentVerifiedEmail,
@@ -105,9 +106,10 @@ export async function GET(
     if (resource === 'dashboard') {
       const bearerToken = request.headers.get('authorization')?.replace(/^Bearer\s+/i, '');
       const googleAccessToken = request.headers.get('x-google-drive-token') || undefined;
-      const [summary, googleDriveReady] = await Promise.all([
+      const [summary, googleDriveReady, razorpayReady] = await Promise.all([
         getAdminDashboardSummary(),
         isGoogleDriveConfiguredAsync(bearerToken, googleAccessToken),
+        isRazorpayConfiguredAsync(bearerToken),
       ]);
       return NextResponse.json(
         {
@@ -115,7 +117,7 @@ export async function GET(
           integrations: {
             firebaseAdmin: isFirebaseAdminConfigured,
             googleDrive: googleDriveReady,
-            razorpay: isRazorpayConfigured,
+            razorpay: razorpayReady,
             mailer: Boolean(
               process.env.RESEND_API_KEY || (process.env.SMTP_USER && process.env.SMTP_PASS)
             ),
@@ -309,7 +311,10 @@ export async function GET(
 
     const bearerToken = request.headers.get('authorization')?.replace(/^Bearer\s+/i, '');
     const googleAccessToken = request.headers.get('x-google-drive-token') || undefined;
-    const googleDriveReady = await isGoogleDriveConfiguredAsync(bearerToken, googleAccessToken);
+    const [googleDriveReady, razorpayReady] = await Promise.all([
+      isGoogleDriveConfiguredAsync(bearerToken, googleAccessToken),
+      isRazorpayConfiguredAsync(bearerToken),
+    ]);
 
     return NextResponse.json(
       {
@@ -317,7 +322,7 @@ export async function GET(
         integrations: {
           firebaseAdmin: isFirebaseAdminConfigured,
           googleDrive: googleDriveReady,
-          razorpay: isRazorpayConfigured,
+          razorpay: razorpayReady,
           mailer: Boolean(
             process.env.RESEND_API_KEY || (process.env.SMTP_USER && process.env.SMTP_PASS)
           ),
@@ -535,7 +540,23 @@ export async function POST(
     if (resource === 'workshops') {
       const kind = String(body.kind || '');
       if (kind === 'event') {
-        await saveWorkshopEvent(body.data as WorkshopEventRecord);
+        const raw = (body.data || {}) as Partial<WorkshopEventRecord>;
+        const parsed = workshopEventSchema.safeParse({
+          ...raw,
+          startDate: (raw.startDate || raw.date || '').trim(),
+          endDate: raw.endDate ? raw.endDate.trim() : undefined,
+        });
+        if (!parsed.success) {
+          const msg = parsed.error.issues[0]?.message || 'Invalid workshop event data';
+          return NextResponse.json({ error: msg }, { status: 400 });
+        }
+        const normalizedEnd = parsed.data.endDate || parsed.data.startDate;
+        await saveWorkshopEvent({
+          ...(raw as WorkshopEventRecord),
+          date: parsed.data.startDate,
+          startDate: parsed.data.startDate,
+          endDate: normalizedEnd,
+        });
         return NextResponse.json({ ok: true });
       }
       if (kind === 'config') {

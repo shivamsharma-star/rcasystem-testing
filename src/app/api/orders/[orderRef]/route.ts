@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { getOrderByRef, listOrderPayments } from '@/lib/firebase/repository';
+import { getRazorpayPublicKeyIdAsync } from '@/lib/payments/razorpay';
 
 export async function GET(
   request: Request,
@@ -12,6 +13,13 @@ export async function GET(
     return NextResponse.json({ error: 'Order not found' }, { status: 404 });
   }
 
-  const payments = await listOrderPayments(order.id);
-  return NextResponse.json({ order, payments });
+  const [payments, razorpayKeyId] = await Promise.all([
+    listOrderPayments(order.id),
+    getRazorpayPublicKeyIdAsync(bearerToken),
+  ]);
+  return NextResponse.json({
+    order,
+    payments,
+    razorpayKeyId: razorpayKeyId || null,
+  });
 }

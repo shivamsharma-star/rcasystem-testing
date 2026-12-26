@@ -157,4 +157,41 @@ export const createPaymentRequestSchema = z.object({
   notes: z.string().max(300).optional().default(''),
 });
 
+export const workshopEventSchema = z
+  .object({
+    title: z.string().trim().min(2, 'Workshop title is required'),
+    type: z.enum(['private', 'online', 'offline']).default('offline'),
+    theme: z.string().trim().optional().default('Resin Art'),
+    startDate: z
+      .string()
+      .trim()
+      .regex(/^\d{4}-\d{2}-\d{2}$/, 'Start Date must be in YYYY-MM-DD format'),
+    endDate: z
+      .string()
+      .trim()
+      .regex(/^\d{4}-\d{2}-\d{2}$/, 'End Date must be in YYYY-MM-DD format')
+      .optional()
+      .nullable()
+      .or(z.literal('')),
+    startTime: z.string().trim().optional().default('11:00'),
+    endTime: z.string().trim().optional().default('15:00'),
+    feeInr: z.coerce.number().nonnegative().nullable().optional(),
+    city: z.string().trim().optional().default('Bengaluru'),
+    venue: z.string().trim().optional().default('To be confirmed upon registration'),
+    description: z.string().trim().optional().default(''),
+    seatsNote: z.string().trim().optional().default(''),
+    coverImage: z.string().trim().optional().nullable(),
+    status: z.enum(['draft', 'coming_soon', 'live', 'hidden', 'archived']).default('live'),
+  })
+  .superRefine((data, ctx) => {
+    const end = (data.endDate || '').trim();
+    if (end && end < data.startDate) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['endDate'],
+        message: 'End Date cannot be earlier than Start Date',
+      });
+    }
+  });
+
 export type OrderRequestInput = z.infer<typeof orderRequestSchema>;

@@ -72,23 +72,21 @@ export function Footer({ settings }: { settings: SiteSettingsHome }) {
       <div className="rca-container py-14 grid grid-cols-1 sm:grid-cols-2 md:grid-cols-12 gap-10">
         <div className="sm:col-span-2 md:col-span-4 space-y-4">
           {brandLogo.isCustom ? (
-            <div className="flex items-center gap-3.5">
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img
-                src={brandLogo.darkSrc}
-                alt={brandName}
-                className="h-11 w-auto max-w-[140px] object-contain shrink-0"
-              />
-              <div>
-                <p translate="no" className="font-display italic text-2xl tracking-[0.02em] text-[#F8F5EF]">
-                  {brandName}
+            <div className="space-y-2.5">
+              <Link href="/" aria-label={brandName} className="inline-block">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  key={`ftr-custom-${brandLogo.darkSrc}`}
+                  src={brandLogo.darkSrc}
+                  alt={brandName}
+                  className="h-12 w-auto max-w-[210px] object-contain"
+                />
+              </Link>
+              {settings.brandTagline && (
+                <p className="font-ui text-[10px] uppercase tracking-[0.22em] text-[#9CC7BC]">
+                  {settings.brandTagline}
                 </p>
-                {settings.brandTagline && (
-                  <p className="font-ui text-[10px] uppercase tracking-[0.22em] text-[#9CC7BC]">
-                    {settings.brandTagline}
-                  </p>
-                )}
-              </div>
+              )}
             </div>
           ) : (
             <div className="space-y-2.5">

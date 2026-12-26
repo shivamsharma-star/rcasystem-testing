@@ -4,7 +4,10 @@ import {
   manualUpiSubmissionSchema,
   orderRequestSchema,
   subscriberSchema,
+  workshopEventSchema,
 } from '../src/lib/validators';
+import { formatWorkshopDateRange } from '../src/lib/workshopDates';
+import { getCleanArtworkLabels } from '../src/lib/artworkLabels';
 import { suggestLocationFromPincode } from '../src/data/pincodes';
 import { parseInstagramReel } from '../src/lib/instagram';
 import { createCaptchaChallenge, verifyCaptchaChallenge } from '../src/lib/captcha';
@@ -140,4 +143,72 @@ test('resolveMediaUrl normalizes Google Drive URLs to same-origin streaming prox
     '/api/media/drive/1AbCdEfGhIjKlMnOpQrStUvWxYz'
   );
   assert.equal(resolveMediaUrl('/images/gallery-lotus.svg'), '/images/gallery-lotus.svg');
+});
+
+test('formatWorkshopDateRange formats single-day, same-month, cross-month, and cross-year ranges', () => {
+  assert.equal(formatWorkshopDateRange('2027-01-30'), '30 Jan 2027');
+  assert.equal(formatWorkshopDateRange('2027-01-30', '2027-01-30'), '30 Jan 2027');
+  assert.equal(formatWorkshopDateRange('2027-01-30', '2027-01-31'), '30–31 Jan 2027');
+  assert.equal(formatWorkshopDateRange('2027-01-30', '2027-02-02'), '30 Jan – 2 Feb 2027');
+  assert.equal(formatWorkshopDateRange('2026-12-30', '2027-01-02'), '30 Dec 2026 – 2 Jan 2027');
+});
+
+test('workshopEventSchema validates startDate and endDate ordering', () => {
+  const single = workshopEventSchema.safeParse({
+    title: 'Lotus Pond Weekend',
+    type: 'offline',
+    startDate: '2027-01-30',
+  });
+  assert.equal(single.success, true);
+
+  const multi = workshopEventSchema.safeParse({
+    title: 'Lotus Pond Weekend',
+    type: 'offline',
+    startDate: '2027-01-30',
+    endDate: '2027-02-01',
+  });
+  assert.equal(multi.success, true);
+
+  const invalidRange = workshopEventSchema.safeParse({
+    title: 'Lotus Pond Weekend',
+    type: 'offline',
+    startDate: '2027-02-01',
+    endDate: '2027-01-30',
+  });
+  assert.equal(invalidRange.success, false);
+});
+
+test('getCleanArtworkLabels removes repeated subtype from title and keeps concise size label', () => {
+  const labels = getCleanArtworkLabels({
+    artworkName: 'Lotus Pond — Signature',
+    subtypeName: 'Signature',
+    variationLabel: 'Signature (7 Sizes)',
+    sizeCount: 7,
+  });
+  assert.equal(labels.subtypeLabel, null);
+  assert.equal(labels.detailLabel, '7 sizes available');
+
+  const unique = getCleanArtworkLabels({
+    artworkName: 'Ocean Drift',
+    subtypeName: 'Limited',
+    variationLabel: 'Limited — Framed',
+  });
+  assert.equal(unique.subtypeLabel, 'Limited');
+  assert.equal(unique.detailLabel, 'Framed');
+
+  const doubled = getCleanArtworkLabels({
+    artworkName: 'Lotus Pond — Signature',
+    subtypeName: 'Signature Signature',
+    variationLabel: 'Signature / Signature (7 Sizes)',
+  });
+  assert.equal(doubled.subtypeLabel, null);
+  assert.equal(doubled.detailLabel, '7 sizes available');
+
+  const dupNoSize = getCleanArtworkLabels({
+    artworkName: 'Lotus Pond — Signature',
+    subtypeName: 'Signature',
+    variationLabel: 'Signature — Signature',
+  });
+  assert.equal(dupNoSize.subtypeLabel, null);
+  assert.equal(dupNoSize.detailLabel, null);
 });

@@ -41,6 +41,7 @@ import { GoogleSignInButton } from '@/components/auth/GoogleSignInButton';
 import { ThemeToggleButton } from '@/components/layout/ThemeProvider';
 import { parseInstagramReel } from '@/lib/instagram';
 import { resolveBrandLogo, resolveMediaUrl } from '@/lib/mediaUrl';
+import { formatWorkshopDateRange } from '@/lib/workshopDates';
 import { ShimmerBlock } from '@/components/ui/Shimmer';
 import { AdminAnalytics } from './AdminAnalytics';
 import { AdminJournalSection, type JournalSubTab } from './AdminJournalSection';
@@ -49,6 +50,7 @@ import {
   type CataloguePartKey,
   type CatalogueSubTab,
 } from './AdminCatalogueSection';
+import { AdminBrandLogosSection } from './AdminBrandLogosSection';
 import { AdminFormBuilderSection } from './AdminFormBuilderSection';
 import { AdminGoogleDriveBar } from './AdminGoogleDriveBar';
 import { AdminSettingsNotificationsSection } from './AdminSettingsNotificationsSection';
@@ -59,6 +61,7 @@ import {
   AdminUsersOutreachSection,
   buildWhatsAppHref,
 } from './AdminUsersOutreachSection';
+import { getStoredGoogleDriveToken } from '@/lib/firebase/client';
 import {
   deleteDocDirectToFirestore,
   deleteOrderDirectToFirestore,
@@ -189,7 +192,7 @@ type AdminSectionKey =
   | 'settings-admins'
   | 'media-assets';
 
-type HeroReelsSubTab = 'about' | 'reels' | 'branding' | 'hero' | 'visualizer' | 'cloud_vault';
+type HeroReelsSubTab = 'about' | 'reels' | 'branding' | 'partners' | 'hero' | 'visualizer' | 'cloud_vault';
 
 const TAB_REQUIRED_SECTIONS: Record<AdminTab, AdminSectionKey[]> = {
   dashboard: ['dashboard'],
@@ -298,7 +301,19 @@ const STATUS_BADGE: Record<string, string> = {
   failed: 'bg-red-500/12 text-[var(--rca-danger)] border-red-500/35',
 };
 
-export function AdminWorkspace() {
+interface AdminInitialBranding {
+  brandName?: string;
+  brandLogoUrl?: string | null;
+  adminName?: string;
+  adminTitle?: string;
+  adminPhotoUrl?: string;
+}
+
+export function AdminWorkspace({
+  initialBranding,
+}: {
+  initialBranding?: AdminInitialBranding;
+} = {}) {
   const {
     user,
     isAdmin,
@@ -311,6 +326,17 @@ export function AdminWorkspace() {
     connectDriveWithGoogle,
   } = useAuth();
   const [connectingCloudOverview, setConnectingCloudOverview] = useState(false);
+  const [cloudGateOpen, setCloudGateOpen] = useState(false);
+  const [cloudGateReason, setCloudGateReason] = useState<string>('');
+  const [cloudGateError, setCloudGateError] = useState<string | null>(null);
+  const [cloudGateConnecting, setCloudGateConnecting] = useState(false);
+  const autoCheckedCloudRef = useRef(false);
+  const pendingUploadRef = useRef<{
+    file: File;
+    folder: 'hero-media' | 'catalogue' | 'journal' | 'reels';
+    resolve: (result: { url: string; provider: string }) => void;
+    reject: (err: Error) => void;
+  } | null>(null);
   const [tab, setTab] = useState<AdminTab>('dashboard');
   const [formBuilderTarget, setFormBuilderTarget] = useState<RuntimeFormTarget>('workshop');
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -319,6 +345,32 @@ export function AdminWorkspace() {
   const [error, setError] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const toastTimerRef = useRef<number | null>(null);
+  const [liveBranding, setLiveBranding] = useState<AdminInitialBranding>(() => ({
+    brandName: initialBranding?.brandName || 'Richa Chandrawanshi Arts',
+    brandLogoUrl: initialBranding?.brandLogoUrl ?? null,
+    adminName: initialBranding?.adminName || '',
+    adminTitle: initialBranding?.adminTitle || '',
+    adminPhotoUrl: initialBranding?.adminPhotoUrl || '',
+  }));
+
+  useEffect(() => {
+    let active = true;
+    fetchDocDirectFromFirestore<Partial<SiteSettingsHome>>('siteSettings', 'home')
+      .then((doc) => {
+        if (!active || !doc) return;
+        setLiveBranding((prev) => ({
+          brandName: doc.brandName?.trim() || prev.brandName,
+          brandLogoUrl: '/images/rca-logo-light.png',
+          adminName: doc.about?.adminName?.trim() || prev.adminName,
+          adminTitle: doc.about?.adminTitle?.trim() || prev.adminTitle,
+          adminPhotoUrl: doc.about?.adminPhotoUrl?.trim() || prev.adminPhotoUrl,
+        }));
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
 
   // Order creation modal from catalogue enquiry OR workshop registration
   const [confirmingEnquiry, setConfirmingEnquiry] = useState<EnquiryRecord | null>(null);
@@ -407,7 +459,7 @@ export function AdminWorkspace() {
   const [uploadingMedia, setUploadingMedia] = useState(false);
   const [uploadingFileLabel, setUploadingFileLabel] = useState<string | null>(null);
   const [cloudPickerField, setCloudPickerField] = useState<
-    | { kind: 'heroVideo' | 'brandLogo' | 'artistPhoto' | 'reelVideo' | 'reelThumb' }
+    | { kind: 'heroVideo' | 'heroPoster' | 'brandLogo' | 'artistPhoto' | 'reelVideo' | 'reelThumb' }
     | { kind: 'existingReelVideo' | 'existingReelThumb'; reelId: string }
     | { kind: 'visualizerItem'; index: number }
     | null
@@ -912,6 +964,64 @@ export function AdminWorkspace() {
     loadSections,
   ]);
 
+  // Automatically verify Cloud (Google Drive) connection as soon as Admin Dashboard opens.
+  // If not connected, immediately prompt the admin to connect before uploading any media.
+  useEffect(() => {
+    if (!isAuthorizedStaff || !data || autoCheckedCloudRef.current) return;
+    autoCheckedCloudRef.current = true;
+
+    const localReady =
+      Boolean(data.integrations?.googleDrive) ||
+      driveConnected ||
+      Boolean(getStoredGoogleDriveToken());
+    if (localReady) return;
+
+    let cancelled = false;
+    (async () => {
+      try {
+        const headers = await getAuthHeaders();
+        const res = await fetch('/api/admin/google-drive', {
+          method: 'GET',
+          headers,
+          cache: 'no-store',
+        });
+        if (cancelled) return;
+        if (res.ok) {
+          const json = (await res.json()) as { status?: { configured?: boolean } };
+          if (json.status?.configured) {
+            setData((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    integrations: {
+                      firebaseAdmin: Boolean(prev.integrations?.firebaseAdmin),
+                      razorpay: Boolean(prev.integrations?.razorpay),
+                      mailer: Boolean(prev.integrations?.mailer),
+                      googleDrive: true,
+                    },
+                  }
+                : prev
+            );
+            return;
+          }
+        }
+      } catch {
+        // Fall through to show Connect Cloud modal
+      }
+      if (!cancelled) {
+        setCloudGateError(null);
+        setCloudGateReason(
+          'Connect your Google Drive Cloud Storage first so all images, videos, and reels upload smoothly without errors.'
+        );
+        setCloudGateOpen(true);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isAuthorizedStaff, data, driveConnected, getAuthHeaders]);
+
   // Lazy-load media-assets ONLY when Cloud Media Vault sub-tab or CloudMediaPickerModal opens
   useEffect(() => {
     if (!isAuthorizedStaff) return;
@@ -1206,7 +1316,7 @@ export function AdminWorkspace() {
       map.set(ev.id, {
         key: ev.id,
         title: ev.title,
-        date: ev.date,
+        date: formatWorkshopDateRange(ev.startDate || ev.date, ev.endDate),
         city: ev.city,
         type: ev.type,
         total: 0,
@@ -1339,7 +1449,8 @@ export function AdminWorkspace() {
   }
 
   if (!isAuthorizedStaff) {
-    const loginBrandLogo = resolveBrandLogo(data?.siteSettings.brandLogoUrl);
+    const loginBrandLogo = resolveBrandLogo('/images/rca-logo-light.png');
+    const loginBrandName = liveBranding.brandName || 'Richa Chandrawanshi Arts';
     return (
       <div
         translate="no"
@@ -1348,33 +1459,36 @@ export function AdminWorkspace() {
         <div className="rca-container max-w-lg rounded-2xl border border-[var(--rca-border-strong)] bg-[var(--rca-card)] p-8 sm:p-10 space-y-6 shadow-2xl">
           <div className="flex items-start justify-between gap-4">
             <div className="space-y-3">
-              <Link href="/" aria-label="Richa Chandrawanshi Arts" className="inline-block">
+              <Link href="/" aria-label={loginBrandName} className="inline-block">
                 {loginBrandLogo.isCustom ? (
                   // eslint-disable-next-line @next/next/no-img-element
                   <img
+                    key={`login-custom-${loginBrandLogo.lightSrc}`}
                     src={loginBrandLogo.lightSrc}
-                    alt={data?.siteSettings.brandName || 'Richa Chandrawanshi Arts'}
-                    className="h-14 w-auto max-w-[200px] object-contain"
+                    alt={loginBrandName}
+                    className="h-14 w-auto max-w-[220px] object-contain"
                   />
                 ) : (
-                  <>
+                  <span className="inline-block">
                     {/* eslint-disable-next-line @next/next/no-img-element */}
                     <img
+                      key={`login-light-${loginBrandLogo.lightSrc}`}
                       src={loginBrandLogo.lightSrc}
-                      alt="Richa Chandrawanshi Arts"
+                      alt={loginBrandName}
                       width={800}
                       height={439}
                       className="rca-logo-for-light h-14 w-auto object-contain"
                     />
                     {/* eslint-disable-next-line @next/next/no-img-element */}
                     <img
+                      key={`login-dark-${loginBrandLogo.darkSrc}`}
                       src={loginBrandLogo.darkSrc}
-                      alt="Richa Chandrawanshi Arts"
+                      alt={loginBrandName}
                       width={800}
                       height={439}
                       className="rca-logo-for-dark h-14 w-auto object-contain"
                     />
-                  </>
+                  </span>
                 )}
               </Link>
               <p className="font-ui text-xs uppercase tracking-[0.24em] text-[var(--rca-gold-text)]">
@@ -1492,7 +1606,7 @@ export function AdminWorkspace() {
     { id: 'launch', label: 'Launch Schedule', section: 'Tools & Settings', icon: <Rocket className="h-4 w-4" /> },
   ];
 
-  const uploadViaGoogleDriveApi = async (
+  const executeDirectDriveUpload = async (
     file: File,
     folder: 'hero-media' | 'catalogue' | 'journal' | 'reels'
   ): Promise<{ url: string; provider: string }> => {
@@ -1513,6 +1627,26 @@ export function AdminWorkspace() {
         asset?: MediaAssetRecord;
         provider?: string;
       };
+      if (res.status === 503) {
+        setData((prev) =>
+          prev
+            ? {
+                ...prev,
+                integrations: {
+                  firebaseAdmin: Boolean(prev.integrations?.firebaseAdmin),
+                  razorpay: Boolean(prev.integrations?.razorpay),
+                  mailer: Boolean(prev.integrations?.mailer),
+                  googleDrive: false,
+                },
+              }
+            : prev
+        );
+        const reconnectErr = new Error(
+          json.error || 'Cloud (Google Drive) session expired. Please reconnect to upload.'
+        );
+        (reconnectErr as Error & { needsCloudConnect?: boolean }).needsCloudConnect = true;
+        throw reconnectErr;
+      }
       if (!res.ok || !json.asset) {
         throw new Error(json.error || 'Upload failed');
       }
@@ -1521,6 +1655,119 @@ export function AdminWorkspace() {
     } finally {
       setUploadingMedia(false);
       setUploadingFileLabel(null);
+    }
+  };
+
+  const requestCloudConnectForUpload = (
+    file: File,
+    folder: 'hero-media' | 'catalogue' | 'journal' | 'reels',
+    customMessage?: string
+  ): Promise<{ url: string; provider: string }> => {
+    if (pendingUploadRef.current) {
+      pendingUploadRef.current.reject(
+        new Error('Previous pending upload replaced by a new file.')
+      );
+      pendingUploadRef.current = null;
+    }
+    return new Promise((resolve, reject) => {
+      pendingUploadRef.current = { file, folder, resolve, reject };
+      setCloudGateError(null);
+      setCloudGateReason(
+        customMessage ||
+          `Cloud Storage (Google Drive) is not connected yet. Connect first to upload "${file.name}".`
+      );
+      setCloudGateOpen(true);
+    });
+  };
+
+  const uploadViaGoogleDriveApi = async (
+    file: File,
+    folder: 'hero-media' | 'catalogue' | 'journal' | 'reels'
+  ): Promise<{ url: string; provider: string }> => {
+    const cloudReadyNow =
+      Boolean(data?.integrations?.googleDrive) ||
+      driveConnected ||
+      Boolean(getStoredGoogleDriveToken());
+
+    if (!cloudReadyNow) {
+      return requestCloudConnectForUpload(file, folder);
+    }
+
+    try {
+      return await executeDirectDriveUpload(file, folder);
+    } catch (err: unknown) {
+      if (
+        err instanceof Error &&
+        (err as Error & { needsCloudConnect?: boolean }).needsCloudConnect
+      ) {
+        return requestCloudConnectForUpload(
+          file,
+          folder,
+          `Your Google Drive Cloud session expired or disconnected. Please reconnect to upload "${file.name}".`
+        );
+      }
+      throw err;
+    }
+  };
+
+  const handleConnectFromCloudGate = async () => {
+    setCloudGateConnecting(true);
+    setCloudGateError(null);
+    try {
+      const ok = await connectDriveWithGoogle();
+      if (!ok) {
+        setCloudGateError(
+          'Cloud connection was cancelled. Please allow Google Drive access in the popup to upload files.'
+        );
+        return;
+      }
+      setData((prev) =>
+        prev
+          ? {
+              ...prev,
+              integrations: {
+                firebaseAdmin: Boolean(prev.integrations?.firebaseAdmin),
+                razorpay: Boolean(prev.integrations?.razorpay),
+                mailer: Boolean(prev.integrations?.mailer),
+                googleDrive: true,
+              },
+            }
+          : prev
+      );
+      void loadSections(['dashboard'], true);
+      setCloudGateOpen(false);
+      notify('Cloud Storage connected! Ready to upload.');
+
+      const pending = pendingUploadRef.current;
+      pendingUploadRef.current = null;
+      if (pending) {
+        try {
+          const result = await executeDirectDriveUpload(pending.file, pending.folder);
+          pending.resolve(result);
+        } catch (uploadErr) {
+          pending.reject(
+            uploadErr instanceof Error ? uploadErr : new Error('Upload failed after connecting')
+          );
+        }
+      }
+    } catch (err: unknown) {
+      setCloudGateError(
+        err instanceof Error ? err.message : 'Unable to connect Google Drive Cloud storage.'
+      );
+    } finally {
+      setCloudGateConnecting(false);
+    }
+  };
+
+  const handleCloseCloudGate = () => {
+    if (cloudGateConnecting) return;
+    setCloudGateOpen(false);
+    setCloudGateError(null);
+    if (pendingUploadRef.current) {
+      pendingUploadRef.current.reject(
+        new Error('Upload paused — please connect Google Drive Cloud before uploading.')
+      );
+      pendingUploadRef.current = null;
     }
   };
 
@@ -1641,6 +1888,9 @@ export function AdminWorkspace() {
       prev
         ? {
             ...prev,
+            ...(typeof patch.useHardcodedHero === 'boolean'
+              ? { useHardcodedHero: patch.useHardcodedHero }
+              : {}),
             siteSettings: {
               ...prev.siteSettings,
               ...patch,
@@ -1654,6 +1904,21 @@ export function AdminWorkspace() {
         patch,
       });
       setSettingsDirty(false);
+      if (patch.brandLogoUrl !== undefined || patch.brandName !== undefined || patch.about) {
+        setLiveBranding((prev) => ({
+          brandName:
+            typeof patch.brandName === 'string' && patch.brandName.trim()
+              ? patch.brandName.trim()
+              : prev.brandName,
+          brandLogoUrl:
+            patch.brandLogoUrl !== undefined
+              ? patch.brandLogoUrl?.trim() || null
+              : prev.brandLogoUrl,
+          adminName: patch.about?.adminName?.trim() || prev.adminName,
+          adminTitle: patch.about?.adminTitle?.trim() || prev.adminTitle,
+          adminPhotoUrl: patch.about?.adminPhotoUrl?.trim() || prev.adminPhotoUrl,
+        }));
+      }
       notify(msg);
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Unable to save settings.');
@@ -2020,9 +2285,9 @@ export function AdminWorkspace() {
           <div className="p-5 border-b border-[#262522] space-y-3">
             <div className="flex items-center justify-between gap-2">
               {(() => {
-                const adminLogo = resolveBrandLogo(data?.siteSettings.brandLogoUrl);
+                const adminLogo = resolveBrandLogo('/images/rca-logo-dark.png');
                 const adminBrandName =
-                  data?.siteSettings.brandName?.trim() || 'Richa Chandrawanshi Arts';
+                  liveBranding.brandName?.trim() || 'Richa Chandrawanshi Arts';
                 return (
                   <Link
                     href="/"
@@ -2036,17 +2301,8 @@ export function AdminWorkspace() {
                       alt={adminBrandName}
                       width={800}
                       height={439}
-                      className={
-                        adminLogo.isCustom
-                          ? 'h-9 w-auto max-w-[140px] object-contain shrink-0'
-                          : 'h-11 w-auto object-contain shrink-0'
-                      }
+                      className="h-11 w-auto max-w-[190px] object-contain shrink-0"
                     />
-                    {adminLogo.isCustom && (
-                      <span className="font-display italic text-base text-white truncate">
-                        {adminBrandName}
-                      </span>
-                    )}
                   </Link>
                 );
               })()}
@@ -2061,20 +2317,48 @@ export function AdminWorkspace() {
             </div>
 
             <div className="flex items-center gap-2.5 min-w-0 pt-2 border-t border-[#22211E]">
-              {data?.siteSettings.about?.adminPhotoUrl && (
+              {((loadedSectionsRef.current.has('settings')
+                ? data?.siteSettings.about?.adminPhotoUrl
+                : liveBranding.adminPhotoUrl) ||
+                data?.siteSettings.about?.adminPhotoUrl) && (
                 // eslint-disable-next-line @next/next/no-img-element
                 <img
-                  src={data.siteSettings.about.adminPhotoUrl}
-                  alt={data.siteSettings.about.adminName || 'Admin'}
+                  key={`sidebar-avatar-${
+                    (loadedSectionsRef.current.has('settings')
+                      ? data?.siteSettings.about?.adminPhotoUrl
+                      : liveBranding.adminPhotoUrl) ||
+                    data?.siteSettings.about?.adminPhotoUrl
+                  }`}
+                  src={resolveMediaUrl(
+                    (loadedSectionsRef.current.has('settings')
+                      ? data?.siteSettings.about?.adminPhotoUrl
+                      : liveBranding.adminPhotoUrl) ||
+                      data?.siteSettings.about?.adminPhotoUrl
+                  )}
+                  alt={
+                    (loadedSectionsRef.current.has('settings')
+                      ? data?.siteSettings.about?.adminName
+                      : liveBranding.adminName) ||
+                    data?.siteSettings.about?.adminName ||
+                    'Admin'
+                  }
                   className="h-8 w-8 rounded-full object-cover border border-[#DFC072]/60 shrink-0"
                 />
               )}
               <div className="min-w-0">
                 <p className="font-display text-base leading-tight text-white truncate">
-                  {data?.siteSettings.about?.adminName?.trim() || 'Richa Chandrawanshi'}
+                  {(loadedSectionsRef.current.has('settings')
+                    ? data?.siteSettings.about?.adminName?.trim()
+                    : liveBranding.adminName?.trim()) ||
+                    data?.siteSettings.about?.adminName?.trim() ||
+                    'Richa Chandrawanshi'}
                 </p>
                 <p className="font-ui text-[9px] uppercase tracking-[0.2em] text-[#DFC072] truncate">
-                  {data?.siteSettings.about?.adminTitle?.trim() || 'Admin Dashboard'}
+                  {(loadedSectionsRef.current.has('settings')
+                    ? data?.siteSettings.about?.adminTitle?.trim()
+                    : liveBranding.adminTitle?.trim()) ||
+                    data?.siteSettings.about?.adminTitle?.trim() ||
+                    'Admin Dashboard'}
                 </p>
               </div>
             </div>
@@ -2252,6 +2536,32 @@ export function AdminWorkspace() {
             </div>
           ) : (
             <>
+              {/* Persistent compact strip whenever Cloud is not connected on non-overview tabs */}
+              {!(Boolean(data.integrations?.googleDrive) || driveConnected) &&
+                tab !== 'dashboard' && (
+                  <div className="mb-5 rounded-xl border border-amber-500/50 bg-amber-500/10 px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
+                    <div className="flex items-center gap-2.5 text-[var(--rca-ink)]">
+                      <Cloud className="h-4 w-4 text-amber-600 shrink-0" />
+                      <span>
+                        <strong>Cloud not connected.</strong> Connect Google Drive before uploading images or videos.
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCloudGateError(null);
+                        setCloudGateReason(
+                          'Connect Google Drive Cloud Storage to enable image and video uploads across all tabs.'
+                        );
+                        setCloudGateOpen(true);
+                      }}
+                      className="rca-btn-primary rounded-lg px-3.5 py-1.5 text-[10px]"
+                    >
+                      Connect Cloud Now
+                    </button>
+                  </div>
+                )}
+
               {/* OVERVIEW */}
               {tab === 'dashboard' && (
                 <div className="space-y-6">
@@ -4293,6 +4603,7 @@ export function AdminWorkspace() {
                         ['about', 'About & Artist Profile'],
                         ['reels', `Reels (${data.siteSettings.reels.length})`],
                         ['branding', 'Branding & Contact Copy'],
+                        ['partners', `Partners & Logos (${(data.siteSettings.brandLogos || []).length})`],
                         ['hero', 'Hero Video & Copy'],
                         ['visualizer', 'Spatial Visualizer'],
                         ['cloud_vault', 'Cloud Media Vault'],
@@ -4475,6 +4786,10 @@ export function AdminWorkspace() {
                                     ...data,
                                     siteSettings: { ...data.siteSettings, brandLogoUrl: res.url },
                                   });
+                                  setLiveBranding((prev) => ({
+                                    ...prev,
+                                    brandLogoUrl: res.url,
+                                  }));
                                   notify('Logo uploaded. Click Save Site Settings.');
                                 } finally {
                                   setUploadingMedia(false);
@@ -4483,6 +4798,41 @@ export function AdminWorkspace() {
                             />
                           </label>
                         </div>
+                        {(() => {
+                          const previewLogo = resolveBrandLogo(data.siteSettings.brandLogoUrl);
+                          return (
+                            <div className="mt-2 flex items-center justify-between gap-3 rounded-lg border border-[var(--rca-border)] bg-[#111111] px-3 py-2">
+                              {/* eslint-disable-next-line @next/next/no-img-element */}
+                              <img
+                                key={`brand-preview-${previewLogo.darkSrc}`}
+                                src={previewLogo.darkSrc}
+                                alt="Active logo preview"
+                                className="h-9 w-auto max-w-[160px] object-contain"
+                              />
+                              {previewLogo.isCustom && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setData({
+                                      ...data,
+                                      siteSettings: {
+                                        ...data.siteSettings,
+                                        brandLogoUrl: '/images/rca-logo-light.png',
+                                      },
+                                    });
+                                    setLiveBranding((prev) => ({
+                                      ...prev,
+                                      brandLogoUrl: '/images/rca-logo-light.png',
+                                    }));
+                                  }}
+                                  className="text-[10px] font-ui uppercase tracking-[0.12em] text-[#DFC072] underline hover:text-white"
+                                >
+                                  Reset Default
+                                </button>
+                              )}
+                            </div>
+                          );
+                        })()}
                       </div>
 
                       <div className="md:col-span-2">
@@ -4923,6 +5273,51 @@ export function AdminWorkspace() {
                     </div>
                   )}
 
+                  {heroReelsSubTab === 'partners' && (
+                    <AdminBrandLogosSection
+                      title={data.siteSettings.brandLogosTitle || ''}
+                      logos={data.siteSettings.brandLogos || []}
+                      mediaAssets={data.mediaAssets || []}
+                      saving={savingSettings}
+                      uploadingMedia={uploadingMedia}
+                      onEnsureMediaLoaded={() => {
+                        void loadSections(['media-assets']);
+                      }}
+                      onChangeTitle={(brandLogosTitle) =>
+                        setData({
+                          ...data,
+                          siteSettings: { ...data.siteSettings, brandLogosTitle },
+                        })
+                      }
+                      onChangeLogos={(brandLogos) =>
+                        setData({
+                          ...data,
+                          siteSettings: { ...data.siteSettings, brandLogos },
+                        })
+                      }
+                      onSave={() =>
+                        handleSaveSectionPatch(
+                          {
+                            brandLogosTitle: data.siteSettings.brandLogosTitle,
+                            brandLogos: data.siteSettings.brandLogos,
+                          },
+                          'Partner logos & collaborations saved to Firestore.'
+                        )
+                      }
+                      onUploadLogo={async (file) => {
+                        setUploadingMedia(true);
+                        try {
+                          return await uploadViaGoogleDriveApi(file, 'catalogue');
+                        } finally {
+                          setUploadingMedia(false);
+                        }
+                      }}
+                      onDeleteMedia={deleteMediaViaGoogleDriveApi}
+                      notify={notify}
+                      setError={(m) => setError(m)}
+                    />
+                  )}
+
                   {heroReelsSubTab === 'hero' && (
                     <div className="space-y-6">
                       <div className="rounded-2xl border border-[var(--rca-gold)]/50 bg-[var(--rca-gold-tint)]/35 p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
@@ -4975,23 +5370,41 @@ export function AdminWorkspace() {
 
                   <section className="border border-[var(--rca-border)] bg-[var(--rca-card)] p-6 sm:p-8 space-y-6">
                     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-[var(--rca-border)] pb-4">
-                      <h2 className="font-display text-2xl sm:text-3xl text-[var(--rca-ink)]">
-                        Hero Background Video &amp; Copy
-                      </h2>
+                      <div>
+                        <h2 className="font-display text-2xl sm:text-3xl text-[var(--rca-ink)]">
+                          Hero Background Video &amp; Overlay Text
+                        </h2>
+                        <p className="text-xs text-[var(--rca-ink-muted)] mt-1">
+                          Every badge, chip, heading, CTA, and link on the hero video is editable here. Leave any field blank to hide it.
+                        </p>
+                      </div>
                       <button
                         type="button"
                         disabled={savingSettings}
                         onClick={() =>
                           handleSaveSectionPatch(
                             {
-                              heroVideoUrl: data.siteSettings.heroVideoUrl,
-                              heroHeadline: data.siteSettings.heroHeadline,
-                              heroSubheadline: data.siteSettings.heroSubheadline,
+                              useHardcodedHero: false,
+                              heroVideoUrl: data.siteSettings.heroVideoUrl ?? null,
+                              heroVideoPoster: data.siteSettings.heroVideoPoster ?? null,
+                              heroEyebrow: data.siteSettings.heroEyebrow ?? '',
+                              heroHeadline: data.siteSettings.heroHeadline ?? '',
+                              heroSubheadline: data.siteSettings.heroSubheadline ?? '',
+                              heroCtaLabel: data.siteSettings.heroCtaLabel ?? '',
+                              heroCtaHref: data.siteSettings.heroCtaHref ?? '',
+                              heroSecondaryCtaLabel: data.siteSettings.heroSecondaryCtaLabel ?? '',
+                              heroSecondaryCtaHref: data.siteSettings.heroSecondaryCtaHref ?? '',
+                              heroHighlights: (data.siteSettings.heroHighlights || [])
+                                .map((h) => h.trim())
+                                .filter(Boolean),
+                              heroAtelierLabel: data.siteSettings.heroAtelierLabel ?? '',
+                              heroAtelierLinkText: data.siteSettings.heroAtelierLinkText ?? '',
+                              heroAtelierLinkHref: data.siteSettings.heroAtelierLinkHref ?? '',
                             },
-                            'Hero settings saved to Firestore.'
+                            'Hero video & overlay text saved and activated live from Firebase!'
                           )
                         }
-                        className="rca-btn-primary px-6 py-2.5 text-xs disabled:opacity-60"
+                        className="rca-btn-primary px-6 py-2.5 text-xs disabled:opacity-60 shrink-0"
                       >
                         {savingSettings ? 'Saving...' : 'Save Hero Settings'}
                       </button>
@@ -5003,7 +5416,7 @@ export function AdminWorkspace() {
                           <label className="block font-ui uppercase tracking-[0.12em] mb-1">
                             Hero Background Video URL (.mp4 / .webm)
                           </label>
-                          <div className="flex gap-2">
+                          <div className="flex flex-wrap gap-2">
                             <input
                               value={data.siteSettings.heroVideoUrl || ''}
                               onChange={(e) =>
@@ -5016,7 +5429,7 @@ export function AdminWorkspace() {
                                 })
                               }
                               placeholder="https://.../pouring-loop.mp4"
-                              className="flex-1 border border-[var(--rca-border-strong)] px-3 py-2.5"
+                              className="flex-1 min-w-[180px] border border-[var(--rca-border-strong)] px-3 py-2.5"
                             />
                             <button
                               type="button"
@@ -5057,58 +5470,300 @@ export function AdminWorkspace() {
 
                         <div>
                           <label className="block font-ui uppercase tracking-[0.12em] mb-1">
-                            Hero Headline
+                            Hero Poster / Fallback Image URL (shown while video buffers)
                           </label>
-                          <input
-                            value={data.siteSettings.heroHeadline}
-                            onChange={(e) =>
-                              setData({
-                                ...data,
-                                siteSettings: { ...data.siteSettings, heroHeadline: e.target.value },
-                              })
-                            }
-                            className="w-full border border-[var(--rca-border-strong)] px-3 py-2.5"
-                          />
+                          <div className="flex flex-wrap gap-2">
+                            <input
+                              value={data.siteSettings.heroVideoPoster || ''}
+                              onChange={(e) =>
+                                setData({
+                                  ...data,
+                                  siteSettings: {
+                                    ...data.siteSettings,
+                                    heroVideoPoster: e.target.value || null,
+                                  },
+                                })
+                              }
+                              placeholder="/images/gallery-hero.svg or Cloud URL"
+                              className="flex-1 min-w-[180px] border border-[var(--rca-border-strong)] px-3 py-2"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => setCloudPickerField({ kind: 'heroPoster' })}
+                              className="inline-flex items-center gap-1 border border-[var(--rca-gold)] bg-[var(--rca-gold-tint)] px-3 py-2 text-[10px] font-ui uppercase text-[var(--rca-gold-text)] shrink-0"
+                            >
+                              <Cloud className="h-3.5 w-3.5" />
+                              <span>Cloud</span>
+                            </button>
+                          </div>
                         </div>
 
-                        <div>
-                          <label className="block font-ui uppercase tracking-[0.12em] mb-1">
-                            Hero Subheadline
-                          </label>
-                          <textarea
-                            rows={2}
-                            value={data.siteSettings.heroSubheadline}
-                            onChange={(e) =>
-                              setData({
-                                ...data,
-                                siteSettings: {
-                                  ...data.siteSettings,
-                                  heroSubheadline: e.target.value,
-                                },
-                              })
-                            }
-                            className="w-full border border-[var(--rca-border-strong)] px-3 py-2"
-                          />
+                        <div className="border-t border-[var(--rca-border)] pt-4 space-y-4">
+                          <div className="flex items-center justify-between gap-2">
+                            <p className="font-ui text-[10px] uppercase tracking-[0.16em] text-[var(--rca-gold-text)]">
+                              Hero Overlay Text &amp; Badges (blank = hidden)
+                            </p>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setData({
+                                  ...data,
+                                  siteSettings: {
+                                    ...data.siteSettings,
+                                    heroEyebrow: '',
+                                    heroHighlights: [],
+                                    heroAtelierLabel: '',
+                                  },
+                                })
+                              }
+                              className="text-[10px] font-ui uppercase tracking-[0.12em] text-[var(--rca-ink-muted)] underline hover:text-[var(--rca-ink)]"
+                            >
+                              Clear optional badges/chips
+                            </button>
+                          </div>
+
+                          <div>
+                            <label className="block font-ui uppercase tracking-[0.12em] mb-1">
+                              Top Pill Badge / Eyebrow (leave blank to hide)
+                            </label>
+                            <input
+                              value={data.siteSettings.heroEyebrow || ''}
+                              onChange={(e) =>
+                                setData({
+                                  ...data,
+                                  siteSettings: { ...data.siteSettings, heroEyebrow: e.target.value },
+                                })
+                              }
+                              placeholder="e.g. Richa Chandrawanshi Arts · India (or leave blank)"
+                              className="w-full border border-[var(--rca-border-strong)] px-3 py-2"
+                            />
+                          </div>
+
+                          <div>
+                            <label className="block font-ui uppercase tracking-[0.12em] mb-1">
+                              Hero Headline (leave blank to hide)
+                            </label>
+                            <input
+                              value={data.siteSettings.heroHeadline || ''}
+                              onChange={(e) =>
+                                setData({
+                                  ...data,
+                                  siteSettings: { ...data.siteSettings, heroHeadline: e.target.value },
+                                })
+                              }
+                              className="w-full border border-[var(--rca-border-strong)] px-3 py-2.5"
+                            />
+                          </div>
+
+                          <div>
+                            <label className="block font-ui uppercase tracking-[0.12em] mb-1">
+                              Hero Subheadline (leave blank to hide)
+                            </label>
+                            <textarea
+                              rows={2}
+                              value={data.siteSettings.heroSubheadline || ''}
+                              onChange={(e) =>
+                                setData({
+                                  ...data,
+                                  siteSettings: {
+                                    ...data.siteSettings,
+                                    heroSubheadline: e.target.value,
+                                  },
+                                })
+                              }
+                              className="w-full border border-[var(--rca-border-strong)] px-3 py-2"
+                            />
+                          </div>
+
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                            <div>
+                              <label className="block font-ui uppercase tracking-[0.12em] mb-1">
+                                Primary Button Label
+                              </label>
+                              <input
+                                value={data.siteSettings.heroCtaLabel || ''}
+                                onChange={(e) =>
+                                  setData({
+                                    ...data,
+                                    siteSettings: { ...data.siteSettings, heroCtaLabel: e.target.value },
+                                  })
+                                }
+                                placeholder="Explore artworks (blank = hidden)"
+                                className="w-full border border-[var(--rca-border-strong)] px-3 py-2"
+                              />
+                            </div>
+                            <div>
+                              <label className="block font-ui uppercase tracking-[0.12em] mb-1">
+                                Primary Button Link
+                              </label>
+                              <input
+                                value={data.siteSettings.heroCtaHref || ''}
+                                onChange={(e) =>
+                                  setData({
+                                    ...data,
+                                    siteSettings: { ...data.siteSettings, heroCtaHref: e.target.value },
+                                  })
+                                }
+                                placeholder="/artworks"
+                                className="w-full border border-[var(--rca-border-strong)] px-3 py-2"
+                              />
+                            </div>
+                            <div>
+                              <label className="block font-ui uppercase tracking-[0.12em] mb-1">
+                                Secondary Button Label
+                              </label>
+                              <input
+                                value={data.siteSettings.heroSecondaryCtaLabel || ''}
+                                onChange={(e) =>
+                                  setData({
+                                    ...data,
+                                    siteSettings: {
+                                      ...data.siteSettings,
+                                      heroSecondaryCtaLabel: e.target.value,
+                                    },
+                                  })
+                                }
+                                placeholder="Create with Richa (blank = hidden)"
+                                className="w-full border border-[var(--rca-border-strong)] px-3 py-2"
+                              />
+                            </div>
+                            <div>
+                              <label className="block font-ui uppercase tracking-[0.12em] mb-1">
+                                Secondary Button Link
+                              </label>
+                              <input
+                                value={data.siteSettings.heroSecondaryCtaHref || ''}
+                                onChange={(e) =>
+                                  setData({
+                                    ...data,
+                                    siteSettings: {
+                                      ...data.siteSettings,
+                                      heroSecondaryCtaHref: e.target.value,
+                                    },
+                                  })
+                                }
+                                placeholder="/order-request?type=consultation"
+                                className="w-full border border-[var(--rca-border-strong)] px-3 py-2"
+                              />
+                            </div>
+                          </div>
+
+                          <div>
+                            <label className="block font-ui uppercase tracking-[0.12em] mb-1">
+                              Bottom Trust / Spec Chips (one per line · leave empty to hide)
+                            </label>
+                            <textarea
+                              rows={3}
+                              value={(data.siteSettings.heroHighlights || []).join('\n')}
+                              onChange={(e) =>
+                                setData({
+                                  ...data,
+                                  siteSettings: {
+                                    ...data.siteSettings,
+                                    heroHighlights: e.target.value.split('\n'),
+                                  },
+                                })
+                              }
+                              placeholder="Handcrafted to Order&#10;8–10 Week Studio Lead Time"
+                              className="w-full border border-[var(--rca-border-strong)] px-3 py-2"
+                            />
+                          </div>
+
+                          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                            <div>
+                              <label className="block font-ui uppercase tracking-[0.12em] mb-1">
+                                Bottom-Left Label
+                              </label>
+                              <input
+                                value={data.siteSettings.heroAtelierLabel || ''}
+                                onChange={(e) =>
+                                  setData({
+                                    ...data,
+                                    siteSettings: {
+                                      ...data.siteSettings,
+                                      heroAtelierLabel: e.target.value,
+                                    },
+                                  })
+                                }
+                                placeholder="e.g. Atelier Edition (blank = hide)"
+                                className="w-full border border-[var(--rca-border-strong)] px-3 py-2"
+                              />
+                            </div>
+                            <div>
+                              <label className="block font-ui uppercase tracking-[0.12em] mb-1">
+                                Bottom-Left Link Text
+                              </label>
+                              <input
+                                value={data.siteSettings.heroAtelierLinkText || ''}
+                                onChange={(e) =>
+                                  setData({
+                                    ...data,
+                                    siteSettings: {
+                                      ...data.siteSettings,
+                                      heroAtelierLinkText: e.target.value,
+                                    },
+                                  })
+                                }
+                                placeholder="e.g. Lotus Pond → (blank = hide)"
+                                className="w-full border border-[var(--rca-border-strong)] px-3 py-2"
+                              />
+                            </div>
+                            <div>
+                              <label className="block font-ui uppercase tracking-[0.12em] mb-1">
+                                Bottom-Left Link URL
+                              </label>
+                              <input
+                                value={data.siteSettings.heroAtelierLinkHref || ''}
+                                onChange={(e) =>
+                                  setData({
+                                    ...data,
+                                    siteSettings: {
+                                      ...data.siteSettings,
+                                      heroAtelierLinkHref: e.target.value,
+                                    },
+                                  })
+                                }
+                                placeholder="/collections/artworks/lotus-pond"
+                                className="w-full border border-[var(--rca-border-strong)] px-3 py-2"
+                              />
+                            </div>
+                          </div>
                         </div>
                       </div>
 
-                      <div className="lg:col-span-5 border border-[var(--rca-border)] bg-[#0F0F0E] p-3 text-white">
-                        <p className="font-ui text-[10px] uppercase tracking-[0.16em] text-[#DFC072] mb-2">
+                      <div className="lg:col-span-5 border border-[var(--rca-border)] bg-[#0F0F0E] p-3 text-white space-y-2">
+                        <p className="font-ui text-[10px] uppercase tracking-[0.16em] text-[#DFC072]">
                           Live Preview
                         </p>
                         {data.siteSettings.heroVideoUrl ? (
                           <video
+                            key={resolveMediaUrl(data.siteSettings.heroVideoUrl)}
                             src={resolveMediaUrl(data.siteSettings.heroVideoUrl)}
+                            poster={resolveMediaUrl(data.siteSettings.heroVideoPoster || data.siteSettings.heroImage) || undefined}
                             controls
                             muted
                             loop
+                            playsInline
                             className="w-full aspect-video object-cover bg-black"
                           />
                         ) : (
                           <div className="aspect-video flex items-center justify-center border border-[#2C2A25] text-xs text-[#9E9990] text-center p-4">
-                            No video set — Ken-Burns gallery showcase is active.
+                            No video set — local fallback / Ken-Burns gallery showcase is active.
                           </div>
                         )}
+                        <div className="p-2 text-[11px] text-stone-300 space-y-1 border-t border-[#2C2A25]">
+                          {data.siteSettings.heroEyebrow && (
+                            <p className="text-[#DFC072] uppercase tracking-widest text-[9px]">
+                              {data.siteSettings.heroEyebrow}
+                            </p>
+                          )}
+                          <p className="font-display text-lg text-white">
+                            {data.siteSettings.heroHeadline || '(Headline hidden)'}
+                          </p>
+                          {data.siteSettings.heroSubheadline && (
+                            <p className="text-stone-300">{data.siteSettings.heroSubheadline}</p>
+                          )}
+                        </div>
                       </div>
                     </div>
                   </section>
@@ -6630,7 +7285,7 @@ export function AdminWorkspace() {
               : 'image'
           }
           uploadFolder={
-            cloudPickerField?.kind === 'heroVideo'
+            cloudPickerField?.kind === 'heroVideo' || cloudPickerField?.kind === 'heroPoster'
               ? 'hero-media'
               : cloudPickerField?.kind === 'reelVideo' ||
                 cloudPickerField?.kind === 'reelThumb' ||
@@ -6650,11 +7305,19 @@ export function AdminWorkspace() {
               });
               setSettingsDirty(true);
               notify('Hero video selected from Cloud. Click Save Hero Settings.');
+            } else if (cloudPickerField.kind === 'heroPoster') {
+              setData({
+                ...data,
+                siteSettings: { ...data.siteSettings, heroVideoPoster: asset.url },
+              });
+              setSettingsDirty(true);
+              notify('Hero poster selected from Cloud. Click Save Hero Settings.');
             } else if (cloudPickerField.kind === 'brandLogo') {
               setData({
                 ...data,
                 siteSettings: { ...data.siteSettings, brandLogoUrl: asset.url },
               });
+              setLiveBranding((prev) => ({ ...prev, brandLogoUrl: asset.url }));
               setSettingsDirty(true);
               notify('Brand logo selected from Cloud. Click Save Site Settings.');
             } else if (cloudPickerField.kind === 'artistPhoto') {
@@ -7021,6 +7684,100 @@ export function AdminWorkspace() {
                 {runningConfirmAction
                   ? 'Saving...'
                   : confirmAction.confirmLabel || 'Confirm & Save'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Automatic Cloud (Google Drive) Connection Gate Modal */}
+      {cloudGateOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="rca-cloud-gate-title"
+          className="fixed inset-0 z-[120] flex items-center justify-center bg-black/75 p-4 backdrop-blur-xs"
+          onClick={handleCloseCloudGate}
+        >
+          <div
+            className="w-full max-w-md rounded-2xl border border-[var(--rca-gold)]/70 bg-[var(--rca-card)] p-6 sm:p-7 shadow-2xl space-y-5"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-start gap-3">
+                <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-[var(--rca-gold)]/45 bg-[var(--rca-gold-tint)] text-[var(--rca-gold-text)]">
+                  <Cloud className="h-5 w-5" />
+                </div>
+                <div className="space-y-1">
+                  <span className="inline-block rounded-full border border-amber-500/40 bg-amber-500/10 px-2.5 py-0.5 font-ui text-[10px] uppercase tracking-[0.14em] text-amber-600 font-semibold">
+                    Cloud Setup Required
+                  </span>
+                  <h2
+                    id="rca-cloud-gate-title"
+                    className="font-display text-2xl text-[var(--rca-ink)]"
+                  >
+                    Connect Cloud Storage First
+                  </h2>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={cloudGateConnecting}
+                onClick={handleCloseCloudGate}
+                aria-label="Close cloud connection prompt"
+                className="p-1 text-[var(--rca-ink-muted)] hover:text-[var(--rca-ink)]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <p className="text-xs leading-relaxed text-[var(--rca-ink-secondary)]">
+              {cloudGateReason ||
+                'Connect Google Drive Cloud Storage before uploading any hero video, artwork image, workshop banner, logo, or reel.'}
+            </p>
+
+            {pendingUploadRef.current && (
+              <div className="rounded-xl border border-[var(--rca-border)] bg-[var(--rca-canvas-warm)] px-3.5 py-2.5 text-xs text-[var(--rca-ink)]">
+                <span className="font-ui text-[10px] uppercase tracking-[0.12em] text-[var(--rca-gold-text)] block mb-0.5">
+                  Queued Upload (starts automatically after connecting)
+                </span>
+                <span className="font-medium break-all">
+                  {pendingUploadRef.current.file.name}
+                </span>
+              </div>
+            )}
+
+            {cloudGateError && (
+              <p className="rounded-xl border border-red-500/40 bg-red-500/10 px-3.5 py-2.5 text-xs text-[var(--rca-danger)]">
+                {cloudGateError}
+              </p>
+            )}
+
+            <div className="flex flex-wrap justify-end gap-2.5 pt-1">
+              <button
+                type="button"
+                disabled={cloudGateConnecting}
+                onClick={handleCloseCloudGate}
+                className="rca-btn-secondary rounded-xl px-4 py-2.5 text-xs"
+              >
+                {pendingUploadRef.current ? 'Cancel Upload' : 'Later'}
+              </button>
+              <button
+                type="button"
+                disabled={cloudGateConnecting}
+                onClick={handleConnectFromCloudGate}
+                className="rca-btn-primary rounded-xl px-5 py-2.5 text-xs disabled:opacity-60"
+              >
+                <RefreshCw
+                  className={`h-3.5 w-3.5 ${cloudGateConnecting ? 'animate-spin' : ''}`}
+                />
+                <span>
+                  {cloudGateConnecting
+                    ? 'Connecting Cloud...'
+                    : pendingUploadRef.current
+                    ? 'Connect & Upload Now'
+                    : 'Connect Cloud Now'}
+                </span>
               </button>
             </div>
           </div>

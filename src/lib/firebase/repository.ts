@@ -19,6 +19,7 @@ import type {
   OrderRecord,
   OrderStatus,
   PaymentRecord,
+  RazorpayRuntimeConfig,
   SiteSettingsHome,
   StaffRole,
   SubscriberRecord,
@@ -45,6 +46,11 @@ import {
 } from '@/data/seed';
 import { getAdminDb } from './admin';
 import { calculateOrderTotals, recomputeOrderPaymentState } from '@/lib/payments/calculations';
+import {
+  getWorkshopEndDate,
+  getWorkshopStartDate,
+  validateWorkshopDateRange,
+} from '@/lib/workshopDates';
 
 interface LocalStoreShape {
   groups: GroupRecord[];
@@ -69,6 +75,7 @@ interface LocalStoreShape {
   users: UserProfileRecord[];
   mediaAssets: MediaAssetRecord[];
   googleDriveConfig?: GoogleDriveRuntimeConfig | null;
+  razorpayConfig?: RazorpayRuntimeConfig | null;
 }
 
 const LOCAL_STORE_PATH = path.join(process.cwd(), '.rca-local-store.json');
@@ -97,6 +104,7 @@ function createInitialStore(): LocalStoreShape {
     users: [],
     mediaAssets: [],
     googleDriveConfig: null,
+    razorpayConfig: null,
   };
 }
 
@@ -131,12 +139,13 @@ export function getTodayIstDateString(): string {
 }
 
 /**
- * Automatically transitions past workshop events (date < today IST) to 'archived'.
+ * Automatically transitions past workshop events (endDate < today IST) to 'archived'.
  */
 function applyWorkshopAutoArchive(events: WorkshopEventRecord[]): WorkshopEventRecord[] {
   const todayIst = getTodayIstDateString();
   return events.map((ev) => {
-    if (ev.status === 'live' && ev.date < todayIst) {
+    const end = getWorkshopEndDate(ev);
+    if (ev.status === 'live' && end && end < todayIst) {
       return { ...ev, status: 'archived' as const };
     }
     return ev;
@@ -165,12 +174,12 @@ function stripUndefinedDeep<T>(value: T): T {
 
 const PUBLIC_CACHE_TTL_MS = 5 * 60_000;
 const JOURNAL_CACHE_TTL_MS = 30_000;
-const SETTINGS_CACHE_TTL_MS = 30_000;
+const SETTINGS_CACHE_TTL_MS = 5_000;
 const USER_CACHE_TTL_MS = 5 * 60_000;
 const ADMIN_SUMMARY_CACHE_TTL_MS = 45_000;
 const NEXT_CACHE_REVALIDATE_SECONDS = 1800;
 const JOURNAL_REVALIDATE_SECONDS = 30;
-const SETTINGS_REVALIDATE_SECONDS = 30;
+const SETTINGS_REVALIDATE_SECONDS = 5;
 
 export type CataloguePart =
   | 'artworks'
@@ -212,6 +221,7 @@ interface RcaRepoCache {
   };
   adminUsers?: { data: UserProfileRecord[]; expiresAt: number };
   userProfiles: Map<string, { data: UserProfileRecord; expiresAt: number }>;
+  razorpayConfig?: { data: RazorpayRuntimeConfig | null; expiresAt: number };
   useDefaultSettingsRule?: boolean;
 }
 
@@ -878,9 +888,16 @@ function resolveToggleFlags(
       ? stored.useHardcodedJournalCopy
       : true);
 
+  const hasSavedHeroVideo = Boolean(
+    typeof stored?.heroVideoUrl === 'string' && stored.heroVideoUrl.trim().length > 0
+  );
   const useHardcodedHero =
     overrides?.useHardcodedHero ??
-    (typeof stored?.useHardcodedHero === 'boolean' ? stored.useHardcodedHero : true);
+    (typeof stored?.useHardcodedHero === 'boolean'
+      ? stored.useHardcodedHero
+      : hasSavedHeroVideo && !fs.existsSync(LOCAL_STORE_PATH)
+      ? false
+      : true);
 
   const useHardcodedVisualizer =
     overrides?.useHardcodedVisualizer ??
@@ -1079,7 +1096,8 @@ async function fetchRawSiteSettingsFromStore(): Promise<Partial<SiteSettingsHome
           ? { useDefaultSettingsRule: store.useDefaultSettingsRule }
           : {}),
       };
-    } else if (!getUseDefaultSettingsRule()) {
+    } else {
+      // Always read live Firestore siteSettings/home via REST when Admin SDK & local store are absent
       raw = await fetchPublicSiteSettingsFromRest();
     }
   } else {
@@ -1157,8 +1175,7 @@ export async function getSiteSettings(): Promise<SiteSettingsHome> {
   }
 
   const db = getAdminDb();
-  if (!db && !fs.existsSync(LOCAL_STORE_PATH) && getUseDefaultSettingsRule()) {
-    // Local zero-read default mode when no local store file exists
+  if (!db && !fs.existsSync(LOCAL_STORE_PATH) && process.env.NODE_ENV === 'test' && getUseDefaultSettingsRule()) {
     return resolveEffectiveSiteSettings(null, { useDefaultSettingsRule: true });
   }
 
@@ -2891,7 +2908,18 @@ export async function saveSiteSettings(
 }
 
 export async function saveWorkshopEvent(ev: WorkshopEventRecord): Promise<void> {
-  const clean = stripUndefinedDeep(ev);
+  const rawStart = getWorkshopStartDate(ev);
+  const dateCheck = validateWorkshopDateRange(rawStart, ev.endDate);
+  if (!dateCheck.ok) {
+    throw new Error(dateCheck.error);
+  }
+  const normalized: WorkshopEventRecord = {
+    ...ev,
+    date: dateCheck.startDate,
+    startDate: dateCheck.startDate,
+    endDate: dateCheck.endDate,
+  };
+  const clean = stripUndefinedDeep(normalized);
   invalidateWorkshopsCache();
   const db = getAdminDb();
   if (!db) {
@@ -3754,5 +3782,101 @@ export async function saveSavedGoogleDriveConfig(
   }
   const store = readLocalStore();
   store.googleDriveConfig = config;
+  writeLocalStore(store);
+}
+
+// ============================================================================
+// RAZORPAY PERSISTENT RUNTIME INTEGRATION CONFIG (STAFF-ONLY `integrations/razorpay`)
+// ============================================================================
+
+const RAZORPAY_CACHE_TTL_MS = 60_000;
+
+export function invalidateRazorpayConfigCache(): void {
+  getRepoCache().razorpayConfig = undefined;
+}
+
+export async function getSavedRazorpayConfig(
+  bearerToken?: string
+): Promise<RazorpayRuntimeConfig | null> {
+  if (isCacheEnabled() && !bearerToken) {
+    const cached = getRepoCache().razorpayConfig;
+    if (cached && cached.expiresAt > Date.now()) {
+      return cached.data;
+    }
+  }
+
+  let resolved: RazorpayRuntimeConfig | null = null;
+  const db = getAdminDb();
+  if (db) {
+    const snap = await db.collection('integrations').doc('razorpay').get();
+    resolved = snap.exists ? (snap.data() as RazorpayRuntimeConfig) : null;
+  } else {
+    const localCfg = readLocalStore().razorpayConfig;
+    if (localCfg && localCfg.keyId && localCfg.keySecret) {
+      resolved = localCfg;
+    } else if (bearerToken && process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID) {
+      try {
+        const pid = process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID;
+        const res = await fetch(
+          `https://firestore.googleapis.com/v1/projects/${pid}/databases/(default)/documents/integrations/razorpay`,
+          {
+            headers: { Authorization: `Bearer ${bearerToken}` },
+            signal: AbortSignal.timeout(2500),
+            cache: 'no-store',
+          }
+        );
+        if (res.ok) {
+          const json = (await res.json()) as { fields?: Record<string, Record<string, unknown>> };
+          if (json.fields) {
+            const out: Record<string, unknown> = {};
+            for (const [k, v] of Object.entries(json.fields)) {
+              out[k] = parseFirestoreRestValue(v);
+            }
+            if (typeof out.keyId === 'string' && typeof out.keySecret === 'string') {
+              resolved = {
+                keyId: out.keyId.trim(),
+                keySecret: out.keySecret.trim(),
+                webhookSecret:
+                  typeof out.webhookSecret === 'string' ? out.webhookSecret.trim() : undefined,
+                mode: out.mode === 'live' ? 'live' : 'test',
+                enabled: typeof out.enabled === 'boolean' ? out.enabled : true,
+                updatedAt:
+                  typeof out.updatedAt === 'string' ? out.updatedAt : new Date().toISOString(),
+                updatedBy: typeof out.updatedBy === 'string' ? out.updatedBy : undefined,
+              };
+            }
+          }
+        }
+      } catch {
+        // Fall through cleanly
+      }
+    }
+  }
+
+  if (isCacheEnabled() && !bearerToken) {
+    getRepoCache().razorpayConfig = {
+      data: resolved,
+      expiresAt: Date.now() + RAZORPAY_CACHE_TTL_MS,
+    };
+  }
+  return resolved;
+}
+
+export async function saveSavedRazorpayConfig(
+  config: RazorpayRuntimeConfig | null
+): Promise<void> {
+  invalidateRazorpayConfigCache();
+  const db = getAdminDb();
+  if (db) {
+    const ref = db.collection('integrations').doc('razorpay');
+    if (!config) {
+      await ref.delete();
+    } else {
+      await ref.set(stripUndefinedDeep(config));
+    }
+    return;
+  }
+  const store = readLocalStore();
+  store.razorpayConfig = config ? stripUndefinedDeep(config) : null;
   writeLocalStore(store);
 }

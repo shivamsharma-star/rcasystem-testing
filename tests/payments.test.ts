@@ -1,10 +1,19 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import {
   buildManualUpiUri,
   calculateOrderTotals,
   recomputeOrderPaymentState,
 } from '../src/lib/payments/calculations';
+import {
+  detectRazorpayMode,
+  maskSecret,
+  resolveRazorpayCredentials,
+  verifyRazorpayCheckoutSignature,
+} from '../src/lib/payments/razorpay';
+import { saveSavedRazorpayConfig } from '../src/lib/firebase/repository';
 
 test('calculateOrderTotals computes subtotal, shipping, discount, and clamps negative values', () => {
   const totals = calculateOrderTotals({
@@ -69,4 +78,67 @@ test('buildManualUpiUri formats valid UPI QR deep link', () => {
   assert.ok(uri.includes('pa=richa%40upi'));
   assert.ok(uri.includes('am=15000.00'));
   assert.ok(uri.includes('tn=RCA-2026-0001'));
+});
+
+test('Razorpay runtime credentials store, resolve, mask, pause, and remove cleanly', async () => {
+  const localStore = path.join(process.cwd(), '.rca-local-store.json');
+  if (fs.existsSync(localStore)) fs.unlinkSync(localStore);
+
+  try {
+    assert.equal(detectRazorpayMode('rzp_test_abc123'), 'test');
+    assert.equal(detectRazorpayMode('rzp_live_xyz789'), 'live');
+    assert.equal(maskSecret('super_secret_9876'), '••••••••••9876');
+
+    await saveSavedRazorpayConfig({
+      keyId: 'rzp_live_studio123',
+      keySecret: 'secret_live_value_4321',
+      webhookSecret: 'whsec_test_9999',
+      mode: 'live',
+      enabled: true,
+      updatedAt: new Date().toISOString(),
+      updatedBy: 'admin@example.com',
+    });
+
+    const resolved = await resolveRazorpayCredentials();
+    assert.equal(resolved.configured, true);
+    assert.equal(resolved.source, 'firebase');
+    assert.equal(resolved.mode, 'live');
+    assert.equal(resolved.keyId, 'rzp_live_studio123');
+    assert.equal(resolved.webhookSecret, 'whsec_test_9999');
+
+    // Verify checkout signature works with runtime keySecret override
+    const crypto = await import('node:crypto');
+    const sig = crypto
+      .createHmac('sha256', resolved.keySecret)
+      .update('order_1|pay_1')
+      .digest('hex');
+    assert.equal(
+      verifyRazorpayCheckoutSignature({
+        razorpayOrderId: 'order_1',
+        razorpayPaymentId: 'pay_1',
+        razorpaySignature: sig,
+        keySecret: resolved.keySecret,
+      }),
+      true
+    );
+
+    // Paused config stays stored but is not active for checkout
+    await saveSavedRazorpayConfig({
+      keyId: 'rzp_live_studio123',
+      keySecret: 'secret_live_value_4321',
+      mode: 'live',
+      enabled: false,
+      updatedAt: new Date().toISOString(),
+    });
+    const paused = await resolveRazorpayCredentials();
+    assert.equal(paused.configured, false);
+    assert.equal(paused.source, 'firebase');
+
+    // Removing clears cleanly
+    await saveSavedRazorpayConfig(null);
+    const cleared = await resolveRazorpayCredentials();
+    assert.equal(cleared.configured, false);
+  } finally {
+    if (fs.existsSync(localStore)) fs.unlinkSync(localStore);
+  }
 });

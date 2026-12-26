@@ -1,5 +1,8 @@
 import { NextResponse } from 'next/server';
-import { verifyRazorpayWebhookSignature } from '@/lib/payments/razorpay';
+import {
+  resolveRazorpayCredentials,
+  verifyRazorpayWebhookSignature,
+} from '@/lib/payments/razorpay';
 import { markPaymentAndRecomputeOrder } from '@/lib/firebase/repository';
 import {
   sendAdminPaymentAlertEmail,
@@ -7,13 +10,14 @@ import {
 } from '@/lib/email/welcome';
 
 export async function POST(request: Request) {
-  const secret = process.env.RAZORPAY_WEBHOOK_SECRET || '';
+  const creds = await resolveRazorpayCredentials();
+  const secret = creds.webhookSecret || '';
   const signature = request.headers.get('x-razorpay-signature') || '';
   const rawBody = await request.text();
 
   if (!secret) {
     return NextResponse.json(
-      { error: 'RAZORPAY_WEBHOOK_SECRET is not configured' },
+      { error: 'Razorpay webhook secret is not configured in Firebase or env' },
       { status: 503 }
     );
   }

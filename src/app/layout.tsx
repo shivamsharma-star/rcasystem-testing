@@ -14,6 +14,7 @@ import { ScrollProgressBar } from '@/components/ui/ScrollProgressBar';
 import { LuxuryCursor } from '@/components/ui/LuxuryCursor';
 import { getCatalogueNavData, getSiteSettings, getWorkshopsData } from '@/lib/firebase/repository';
 import { resolveMediaUrl } from '@/lib/mediaUrl';
+import { getWorkshopStartDate, isWorkshopUpcomingOrOngoing } from '@/lib/workshopDates';
 
 const siteUrl =
   process.env.NEXT_PUBLIC_SITE_URL?.trim() ||
@@ -54,8 +55,8 @@ export default async function RootLayout({
   const todayIso = new Date(Date.now() + 5.5 * 60 * 60 * 1000).toISOString().slice(0, 10);
   const nextWorkshop =
     workshopsData.events
-      .filter((ev) => ev.status === 'live' && ev.date && ev.date >= todayIso)
-      .sort((a, b) => a.date.localeCompare(b.date))[0] || null;
+      .filter((ev) => isWorkshopUpcomingOrOngoing(ev, todayIso))
+      .sort((a, b) => getWorkshopStartDate(a).localeCompare(getWorkshopStartDate(b)))[0] || null;
 
   const sameAsLinks = [settings.contact.instagramUrl, settings.contact.facebookUrl].filter(
     (u): u is string => Boolean(u && u.trim())

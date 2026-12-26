@@ -58,7 +58,31 @@ export function PaymentPortal({
   const [payerUpiId, setPayerUpiId] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [verifyingRzp, setVerifyingRzp] = useState(false);
+  const [runtimeRazorpayKeyId, setRuntimeRazorpayKeyId] = useState<string>(
+    process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID || ''
+  );
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
+
+  useEffect(() => {
+    if (!order || !order.orderRef) return;
+    let active = true;
+    (async () => {
+      try {
+        const headers = await getAuthHeaders();
+        const res = await fetch(`/api/orders/${encodeURIComponent(order.orderRef)}`, { headers });
+        if (!active || !res.ok) return;
+        const data = (await res.json()) as { razorpayKeyId?: string | null };
+        if (data.razorpayKeyId) {
+          setRuntimeRazorpayKeyId(data.razorpayKeyId);
+        }
+      } catch {
+        // Non-fatal
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [order, getAuthHeaders]);
 
   useEffect(() => {
     if (order || !orderRefFallback || authLoading) return;
@@ -77,9 +101,14 @@ export function PaymentPortal({
         const headers = await getAuthHeaders();
         const res = await fetch(`/api/orders/${encodeURIComponent(orderRefFallback)}`, { headers });
         if (active && res.ok) {
-          const data = (await res.json()) as { order: OrderRecord; payments: PaymentRecord[] };
+          const data = (await res.json()) as {
+            order: OrderRecord;
+            payments: PaymentRecord[];
+            razorpayKeyId?: string | null;
+          };
           setOrder(data.order);
           setPayments(data.payments);
+          if (data.razorpayKeyId) setRuntimeRazorpayKeyId(data.razorpayKeyId);
           setManualAmount(Math.max(1, data.order.outstandingInr || data.order.totalInr || 1));
         }
       } finally {
@@ -186,7 +215,7 @@ export function PaymentPortal({
 
   const openRazorpayInlineCheckout = async (payRec: PaymentRecord) => {
     if (!order || !payRec.razorpayOrderId || typeof window === 'undefined') return;
-    const keyId = process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID || '';
+    const keyId = runtimeRazorpayKeyId || process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID || '';
     if (!keyId) {
       if (payRec.razorpayShortUrl) window.open(payRec.razorpayShortUrl, '_blank', 'noopener');
       return;

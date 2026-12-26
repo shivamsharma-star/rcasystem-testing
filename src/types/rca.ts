@@ -176,7 +176,9 @@ export interface WorkshopEventRecord {
   title: string;
   type: WorkshopType;
   theme: string;
-  date: string; // YYYY-MM-DD (IST)
+  date: string; // YYYY-MM-DD (IST) — mirrors startDate for backward compatibility
+  startDate?: string; // YYYY-MM-DD (IST)
+  endDate?: string | null; // YYYY-MM-DD (IST), optional; defaults to startDate for 1-day sessions
   startTime: string; // e.g. "11:00"
   endTime: string; // e.g. "14:00"
   feeInr: number | null;
@@ -288,6 +290,8 @@ export interface BrandLogoItem {
   name: string;
   category: string;
   logoTextOrUrl: string;
+  description?: string;
+  projectUrl?: string;
   order: number;
   active: boolean;
 }
@@ -314,6 +318,16 @@ export interface AtelierProcessStage {
 export interface PaymentSettings {
   upiVpa: string;
   upiName: string;
+}
+
+export interface RazorpayRuntimeConfig {
+  keyId: string;
+  keySecret: string;
+  webhookSecret?: string;
+  mode?: 'test' | 'live';
+  enabled?: boolean;
+  updatedAt: string;
+  updatedBy?: string;
 }
 
 export interface NotificationSettings {

@@ -4,6 +4,7 @@ import { ArrowRight, Calendar, Clock, MapPin } from 'lucide-react';
 import {
   getAllCatalogueData,
   getJournalPosts,
+  getRawStoredSiteSettings,
   getSiteSettings,
   getWorkshopsData,
 } from '@/lib/firebase/repository';
@@ -16,17 +17,29 @@ import { ReelsStrip } from '@/components/home/ReelsStrip';
 import { BrandLogosBanner } from '@/components/home/BrandLogosBanner';
 import { GalleryImage } from '@/components/ui/GalleryImage';
 import { Reveal } from '@/components/ui/Reveal';
+import { formatWorkshopDateRange } from '@/lib/workshopDates';
 
 export const dynamic = 'force-dynamic';
 
 export default async function HomePage() {
-  const [{ groups, themes, artworks, subtypes }, settings, journalPosts, workshopsData] =
+  const [{ groups, themes, artworks, subtypes }, settings, rawSettings, journalPosts, workshopsData] =
     await Promise.all([
       getAllCatalogueData(false),
       getSiteSettings(),
+      getRawStoredSiteSettings(),
       getJournalPosts(false),
       getWorkshopsData(false),
     ]);
+
+  // Always prefer the live Firebase hero video URL on the homepage when one is stored in Firestore
+  const heroSettings =
+    rawSettings.heroVideoUrl && rawSettings.heroVideoUrl.trim().length > 0
+      ? {
+          ...settings,
+          heroVideoUrl: rawSettings.heroVideoUrl.trim(),
+          heroVideoPoster: rawSettings.heroVideoPoster || settings.heroVideoPoster,
+        }
+      : settings;
 
   const upcomingWorkshops = workshopsData.events
     .filter((ev) => ev.status === 'live')
@@ -66,8 +79,8 @@ export default async function HomePage() {
 
   return (
     <div>
-      {/* 1. Full-Bleed Luxury Gallery Hero (100% Dynamic from Firestore) */}
-      <LuxuryHero settings={settings} />
+      {/* 1. Full-Bleed Luxury Gallery Hero (Live Firebase Video & Editable Copy) */}
+      <LuxuryHero settings={heroSettings} />
 
       {/* 1a. Brief Artist Spotlight (Synced dynamically from About settings) */}
       <ArtistSpotlight settings={settings} />
@@ -283,7 +296,7 @@ export default async function HomePage() {
                       <div className="pt-2 space-y-1 text-xs text-[var(--rca-ink-secondary)]">
                         <p className="flex items-center gap-2">
                           <Calendar className="h-3.5 w-3.5 text-[var(--rca-gold-text)]" />
-                          <span>{ev.date}</span>
+                          <span>{formatWorkshopDateRange(ev.startDate || ev.date, ev.endDate)}</span>
                         </p>
                         <p className="flex items-center gap-2">
                           <Clock className="h-3.5 w-3.5 text-[var(--rca-gold-text)]" />

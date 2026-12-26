@@ -2,6 +2,7 @@ import React from 'react';
 import type { Metadata } from 'next';
 import { getSiteSettings, getWorkshopsData } from '@/lib/firebase/repository';
 import { resolveFormFields } from '@/lib/formDefaults';
+import { getWorkshopEndDate, getWorkshopStartDate } from '@/lib/workshopDates';
 import { WorkshopsExplorer } from '@/components/workshops/WorkshopsExplorer';
 
 export const dynamic = 'force-dynamic';
@@ -31,8 +32,8 @@ export default async function WorkshopsPage({
       '@context': 'https://schema.org',
       '@type': 'Event',
       name: ev.title,
-      startDate: `${ev.date}T${ev.startTime}:00+05:30`,
-      endDate: `${ev.date}T${ev.endTime}:00+05:30`,
+      startDate: `${getWorkshopStartDate(ev)}T${ev.startTime}:00+05:30`,
+      endDate: `${getWorkshopEndDate(ev)}T${ev.endTime}:00+05:30`,
       description: ev.description,
       eventAttendanceMode:
         ev.type === 'online'

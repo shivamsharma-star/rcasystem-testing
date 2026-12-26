@@ -1,3 +1,4 @@
+import { formatWorkshopDateRange } from '@/lib/workshopDates';
 import type {
   ArtworkRecord,
   CustomCategoryRecord,
@@ -228,7 +229,7 @@ export function buildStudioKnowledgeIndex(input: StudioKnowledgeInput): RagChunk
       id: `ws:${ev.id}`,
       sourceType: 'workshop',
       title: ev.title,
-      content: `${ev.title} (${ev.type} workshop, theme: ${ev.theme}). City: ${ev.city}, Venue: ${ev.venue}. Date: ${ev.date} (${ev.startTime}–${ev.endTime} IST). Fee: ${
+      content: `${ev.title} (${ev.type} workshop, theme: ${ev.theme}). City: ${ev.city}, Venue: ${ev.venue}. Date: ${formatWorkshopDateRange(ev.startDate || ev.date, ev.endDate)} (${ev.startTime}–${ev.endTime} IST). Fee: ${
         ev.feeInr != null ? `₹${ev.feeInr.toLocaleString('en-IN')}` : 'On enquiry'
       }. Status: ${ev.status}. ${ev.description} ${ev.seatsNote || ''}`,
       url: '/workshops',

@@ -12,6 +12,7 @@ import type {
 import { DEFAULT_WORKSHOP_FORM_FIELDS } from '@/lib/formDefaults';
 import { trackEvent } from '@/lib/analytics';
 import { resolveMediaUrl } from '@/lib/mediaUrl';
+import { formatWorkshopDateRange, getWorkshopStartDate } from '@/lib/workshopDates';
 import { useAuth } from '@/components/auth/AuthProvider';
 import { SignInRequiredBanner } from '@/components/auth/SignInRequiredBanner';
 import {
@@ -118,7 +119,7 @@ export function WorkshopsExplorer({
   const eventsByMonth = useMemo(() => {
     const map = new Map<string, WorkshopEventRecord[]>();
     for (const ev of filteredLive) {
-      const monthKey = ev.date.slice(0, 7); // YYYY-MM
+      const monthKey = getWorkshopStartDate(ev).slice(0, 7); // YYYY-MM
       const arr = map.get(monthKey) || [];
       arr.push(ev);
       map.set(monthKey, arr);
@@ -144,7 +145,14 @@ export function WorkshopsExplorer({
           eventTitle: registerTarget?.title || 'Private Workshop Enquiry',
           workshopType: mode === 'private' ? 'private' : registerTarget?.type || 'offline',
           city: location || registerTarget?.city || 'N/A',
-          eventDate: preferredDate || registerTarget?.date || 'TBD',
+          eventDate:
+            preferredDate ||
+            (registerTarget
+              ? formatWorkshopDateRange(
+                  registerTarget.startDate || registerTarget.date,
+                  registerTarget.endDate
+                )
+              : 'TBD'),
           customerName: finalName,
           whatsappNumber: whatsapp,
           email: finalEmail,
@@ -173,7 +181,14 @@ export function WorkshopsExplorer({
               eventTitle: registerTarget?.title || 'Private Workshop Enquiry',
               workshopType: mode === 'private' ? 'private' : registerTarget?.type || 'offline',
               city: location || registerTarget?.city || 'N/A',
-              eventDate: preferredDate || registerTarget?.date || 'TBD',
+              eventDate:
+            preferredDate ||
+            (registerTarget
+              ? formatWorkshopDateRange(
+                  registerTarget.startDate || registerTarget.date,
+                  registerTarget.endDate
+                )
+              : 'TBD'),
               customerName: finalName,
               email: finalEmail,
               whatsappNumber: whatsapp,
@@ -465,7 +480,7 @@ export function WorkshopsExplorer({
                         <ul className="space-y-1.5 pt-2 text-xs text-[var(--rca-ink)]">
                           <li className="flex items-center gap-2">
                             <Calendar className="h-3.5 w-3.5 text-[var(--rca-gold-text)]" />
-                            <span>{ev.date}</span>
+                            <span>{formatWorkshopDateRange(ev.startDate || ev.date, ev.endDate)}</span>
                           </li>
                           <li className="flex items-center gap-2">
                             <Clock className="h-3.5 w-3.5 text-[var(--rca-gold-text)]" />
@@ -511,7 +526,7 @@ export function WorkshopsExplorer({
                           >
                             <div>
                               <p className="font-ui text-xs uppercase tracking-[0.14em] text-[var(--rca-gold-text)]">
-                                {ev.date} · {ev.startTime}–{ev.endTime} IST · {ev.city}
+                                {formatWorkshopDateRange(ev.startDate || ev.date, ev.endDate)} · {ev.startTime}–{ev.endTime} IST · {ev.city}
                               </p>
                               <p className="font-display text-xl text-[var(--rca-ink)]">{ev.title}</p>
                               <p className="text-xs text-[var(--rca-ink-secondary)]">{ev.venue}</p>
@@ -587,7 +602,7 @@ export function WorkshopsExplorer({
                   <div>
                     <p className="font-display text-lg text-[var(--rca-ink)]">{ev.title}</p>
                     <p className="text-xs text-[var(--rca-ink-muted)]">
-                      {ev.date} · {ev.city} · {ev.theme}
+                      {formatWorkshopDateRange(ev.startDate || ev.date, ev.endDate)} · {ev.city} · {ev.theme}
                     </p>
                   </div>
                   <span className="font-ui text-[10px] uppercase tracking-[0.16em] text-[var(--rca-ink-muted)] border border-[var(--rca-border)] px-2.5 py-1">
@@ -658,7 +673,7 @@ export function WorkshopsExplorer({
               >
                 {liveEvents.map((ev) => (
                   <option key={ev.id} value={ev.id}>
-                    {ev.title} — {ev.city} ({ev.date})
+                    {ev.title} — {ev.city} ({formatWorkshopDateRange(ev.startDate || ev.date, ev.endDate)})
                   </option>
                 ))}
                 <option value="__private__">Private / Bespoke Group Workshop Enquiry</option>

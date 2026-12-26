@@ -10,7 +10,8 @@ export function ArtistSpotlight({ settings }: { settings: SiteSettingsHome }) {
   const adminName = about.adminName?.trim() || 'Richa Chandrawanshi';
   const adminFirstName = adminName.split(/\s+/)[0] || 'Richa';
   const adminTitle = about.adminTitle?.trim() || 'Founder & Visual Artist';
-  const adminEyebrow = about.adminSectionEyebrow?.trim() || 'The Artist & Studio';
+  const rawEyebrow = about.adminSectionEyebrow?.trim() || '';
+  const adminEyebrow = /^the artist\s*(?:&|and)\s*studio$/i.test(rawEyebrow) ? '' : rawEyebrow;
   const adminPhotoUrl = about.adminPhotoUrl?.trim() || '/api/media/drive/19spTCTiJO7V8yz7qv59dLPCW5S8sdJ_f';
   const leadParagraph =
     about.bioParagraphs?.[0] ||
@@ -41,25 +42,28 @@ export function ArtistSpotlight({ settings }: { settings: SiteSettingsHome }) {
               </div>
 
               <div className="lg:col-span-8 space-y-4 sm:space-y-5">
-                <div className="inline-flex items-center gap-2 rounded-full border border-[#2C2923] bg-[#141413] px-3.5 py-1.5">
-                  <span className="h-1.5 w-1.5 rounded-full bg-[#DFC072]" aria-hidden="true" />
-                  <span className="font-ui text-[10px] uppercase tracking-[0.2em] text-[#DFC072]">
-                    {adminEyebrow}
-                  </span>
-                </div>
+                {adminEyebrow && (
+                  <div className="inline-flex items-center gap-2 rounded-full border border-[#2C2923] bg-[#141413] px-3.5 py-1.5">
+                    <span className="h-1.5 w-1.5 rounded-full bg-[#DFC072]" aria-hidden="true" />
+                    <span className="font-ui text-[10px] uppercase tracking-[0.2em] text-[#DFC072]">
+                      {adminEyebrow}
+                    </span>
+                  </div>
+                )}
 
-                <div>
-                  <h2 className="font-display text-3xl sm:text-4xl lg:text-5xl font-medium text-[var(--rca-ink)] leading-[1.08] tracking-[-0.01em]">
+                <div className="space-y-2.5">
+                  <h2 className="font-display text-3xl sm:text-4xl lg:text-5xl font-medium text-[var(--rca-ink)] leading-[1.12] tracking-[-0.01em]">
                     {adminName}
                   </h2>
-                  {adminTitle && (
-                    <div className="mt-2 flex items-center gap-2.5">
-                      <span className="h-[1.5px] w-7 bg-[var(--rca-gold)]" aria-hidden="true" />
-                      <p className="font-ui text-xs uppercase tracking-[0.16em] text-[var(--rca-ink-muted)]">
-                        {adminTitle}
-                      </p>
-                    </div>
-                  )}
+                  {adminTitle &&
+                    (!adminEyebrow || adminTitle.toLowerCase() !== adminEyebrow.toLowerCase()) && (
+                      <div className="flex items-center gap-2.5 pt-0.5">
+                        <span className="h-px w-6 bg-[var(--rca-gold)] shrink-0" aria-hidden="true" />
+                        <p className="text-sm sm:text-base font-normal tracking-[0.02em] text-[var(--rca-ink-muted)] leading-relaxed">
+                          {adminTitle}
+                        </p>
+                      </div>
+                    )}
                 </div>
 
                 <p className="text-sm sm:text-base leading-relaxed text-[var(--rca-ink-secondary)] line-clamp-4 max-w-2xl">

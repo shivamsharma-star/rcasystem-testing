@@ -16,6 +16,11 @@ import {
   Upload,
 } from 'lucide-react';
 import { resolveMediaUrl } from '@/lib/mediaUrl';
+import {
+  formatWorkshopDateRange,
+  getWorkshopStartDate,
+  validateWorkshopDateRange,
+} from '@/lib/workshopDates';
 import { CloudMediaPickerModal } from './CloudMediaPickerModal';
 import type {
   CityRecord,
@@ -156,6 +161,8 @@ export function AdminWorkshopsSection({
     city: 'Bengaluru',
     venue: '',
     date: '',
+    startDate: '',
+    endDate: '',
     startTime: '11:00',
     endTime: '15:00',
     feeInr: null,
@@ -193,6 +200,8 @@ export function AdminWorkshopsSection({
       city: 'Bengaluru',
       venue: '',
       date: '',
+      startDate: '',
+      endDate: '',
       startTime: '11:00',
       endTime: '15:00',
       feeInr: null,
@@ -204,15 +213,23 @@ export function AdminWorkshopsSection({
   };
 
   const startEditEvent = (ev: WorkshopEventRecord) => {
+    const start = getWorkshopStartDate(ev);
+    const end = (ev.endDate || start).trim();
     setNewEventOpen(true);
     setEditingEventId(ev.id);
-    setEvForm({ ...ev });
+    setEvForm({ ...ev, date: start, startDate: start, endDate: end });
   };
 
   const handleSaveEventForm = async () => {
     if (savingEvent) return;
-    if (!evForm.title?.trim() || !evForm.date?.trim()) {
-      setError('Workshop Title and Date are required.');
+    const rawStart = (evForm.startDate || evForm.date || '').trim();
+    if (!evForm.title?.trim() || !rawStart) {
+      setError('Workshop Title and Start Date are required.');
+      return;
+    }
+    const dateCheck = validateWorkshopDateRange(rawStart, evForm.endDate);
+    if (!dateCheck.ok) {
+      setError(dateCheck.error);
       return;
     }
     setSavingEvent(true);
@@ -224,7 +241,9 @@ export function AdminWorkshopsSection({
         theme: evForm.theme?.trim() || 'Resin Art',
         city: evForm.city?.trim() || 'Bengaluru',
         venue: evForm.venue?.trim() || 'To be confirmed upon registration',
-        date: evForm.date.trim(),
+        date: dateCheck.startDate,
+        startDate: dateCheck.startDate,
+        endDate: dateCheck.endDate,
         startTime: evForm.startTime?.trim() || '11:00',
         endTime: evForm.endTime?.trim() || '15:00',
         feeInr: evForm.feeInr != null && String(evForm.feeInr) !== '' ? Number(evForm.feeInr) : null,
@@ -949,38 +968,88 @@ export function AdminWorkshopsSection({
               placeholder="Venue / Meeting Link"
               className="rounded-lg border border-[var(--rca-border-strong)] bg-white px-3 py-2 sm:col-span-2"
             />
-            <input
-              type="date"
-              value={evForm.date || ''}
-              onChange={(e) => setEvForm((p) => ({ ...p, date: e.target.value }))}
-              className="rounded-lg border border-[var(--rca-border-strong)] bg-white px-3 py-2"
-            />
-            <input
-              value={evForm.startTime || ''}
-              onChange={(e) => setEvForm((p) => ({ ...p, startTime: e.target.value }))}
-              placeholder="Start Time (e.g. 11:00)"
-              className="rounded-lg border border-[var(--rca-border-strong)] bg-white px-3 py-2"
-            />
-            <input
-              value={evForm.endTime || ''}
-              onChange={(e) => setEvForm((p) => ({ ...p, endTime: e.target.value }))}
-              placeholder="End Time (e.g. 15:00)"
-              className="rounded-lg border border-[var(--rca-border-strong)] bg-white px-3 py-2"
-            />
-            <input
-              type="number"
-              value={evForm.feeInr ?? ''}
-              onChange={(e) =>
-                setEvForm((p) => ({ ...p, feeInr: e.target.value ? Number(e.target.value) : null }))
-              }
-              placeholder="Fee INR (leave blank for on enquiry)"
-              className="rounded-lg border border-[var(--rca-border-strong)] bg-white px-3 py-2"
-            />
+            <div className="space-y-1">
+              <label className="block font-ui text-[10px] uppercase tracking-wider text-[var(--rca-ink-muted)]">
+                Start Date *
+              </label>
+              <input
+                type="date"
+                required
+                value={evForm.startDate || evForm.date || ''}
+                onChange={(e) => {
+                  const nextStart = e.target.value;
+                  setEvForm((p) => {
+                    const prevEnd = (p.endDate || '').trim();
+                    const keepEnd = prevEnd && prevEnd >= nextStart ? prevEnd : nextStart;
+                    return { ...p, date: nextStart, startDate: nextStart, endDate: keepEnd };
+                  });
+                }}
+                className="w-full rounded-lg border border-[var(--rca-border-strong)] bg-white px-3 py-2"
+              />
+            </div>
+            <div className="space-y-1">
+              <label className="block font-ui text-[10px] uppercase tracking-wider text-[var(--rca-ink-muted)]">
+                End Date (Optional · 1-day default)
+              </label>
+              <input
+                type="date"
+                min={evForm.startDate || evForm.date || undefined}
+                value={evForm.endDate || ''}
+                onChange={(e) => setEvForm((p) => ({ ...p, endDate: e.target.value }))}
+                className="w-full rounded-lg border border-[var(--rca-border-strong)] bg-white px-3 py-2"
+              />
+            </div>
+            <div className="space-y-1">
+              <label className="block font-ui text-[10px] uppercase tracking-wider text-[var(--rca-ink-muted)]">
+                Display Range Preview
+              </label>
+              <div className="rounded-lg border border-[var(--rca-border)] bg-white/70 px-3 py-2 text-[var(--rca-ink-secondary)] font-medium min-h-[34px] flex items-center">
+                {evForm.startDate || evForm.date
+                  ? formatWorkshopDateRange(evForm.startDate || evForm.date, evForm.endDate)
+                  : 'Select start date'}
+              </div>
+            </div>
+            <div className="space-y-1">
+              <label className="block font-ui text-[10px] uppercase tracking-wider text-[var(--rca-ink-muted)]">
+                Start Time (per day, IST)
+              </label>
+              <input
+                value={evForm.startTime || ''}
+                onChange={(e) => setEvForm((p) => ({ ...p, startTime: e.target.value }))}
+                placeholder="Start Time (e.g. 11:00)"
+                className="w-full rounded-lg border border-[var(--rca-border-strong)] bg-white px-3 py-2"
+              />
+            </div>
+            <div className="space-y-1">
+              <label className="block font-ui text-[10px] uppercase tracking-wider text-[var(--rca-ink-muted)]">
+                End Time (per day, IST)
+              </label>
+              <input
+                value={evForm.endTime || ''}
+                onChange={(e) => setEvForm((p) => ({ ...p, endTime: e.target.value }))}
+                placeholder="End Time (e.g. 15:00)"
+                className="w-full rounded-lg border border-[var(--rca-border-strong)] bg-white px-3 py-2"
+              />
+            </div>
+            <div className="space-y-1">
+              <label className="block font-ui text-[10px] uppercase tracking-wider text-[var(--rca-ink-muted)]">
+                Fee INR (blank = on enquiry)
+              </label>
+              <input
+                type="number"
+                value={evForm.feeInr ?? ''}
+                onChange={(e) =>
+                  setEvForm((p) => ({ ...p, feeInr: e.target.value ? Number(e.target.value) : null }))
+                }
+                placeholder="Fee INR (leave blank for on enquiry)"
+                className="w-full rounded-lg border border-[var(--rca-border-strong)] bg-white px-3 py-2"
+              />
+            </div>
             <input
               value={evForm.seatsNote || ''}
               onChange={(e) => setEvForm((p) => ({ ...p, seatsNote: e.target.value }))}
               placeholder="Seats / Materials note"
-              className="rounded-lg border border-[var(--rca-border-strong)] bg-white px-3 py-2 sm:col-span-2"
+              className="rounded-lg border border-[var(--rca-border-strong)] bg-white px-3 py-2 sm:col-span-3"
             />
             <div className="sm:col-span-3 space-y-2">
               <label className="block font-ui text-[10px] uppercase tracking-wider text-[var(--rca-ink-muted)]">
@@ -1083,7 +1152,7 @@ export function AdminWorkshopsSection({
                 <div>
                   <p className="font-display text-lg text-[var(--rca-ink)]">{ev.title}</p>
                   <p className="text-[var(--rca-ink-muted)]">
-                    {ev.date} ({ev.startTime}–{ev.endTime} IST) · {ev.city} · {ev.type}
+                    {formatWorkshopDateRange(ev.startDate || ev.date, ev.endDate)} ({ev.startTime}–{ev.endTime} IST) · {ev.city} · {ev.type}
                     {ev.feeInr != null ? ` · ₹${ev.feeInr.toLocaleString('en-IN')}` : ' · Fee on enquiry'}
                   </p>
                 </div>

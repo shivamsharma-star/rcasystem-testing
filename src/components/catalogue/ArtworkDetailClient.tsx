@@ -12,6 +12,7 @@ import type {
   ThemeRecord,
 } from '@/types/rca';
 import { trackEvent } from '@/lib/analytics';
+import { getCleanArtworkLabels } from '@/lib/artworkLabels';
 import { resolveMediaUrl } from '@/lib/mediaUrl';
 import { ArtworkCard } from './ArtworkCard';
 import { FavoriteButton } from './FavoriteButton';
@@ -67,6 +68,17 @@ export function ArtworkDetailClient({
 
   const [selectedVariantId, setSelectedVariantId] = useState<string>(
     validVariants[0]?.variant.id || 'custom'
+  );
+
+  const cleanLabels = useMemo(
+    () =>
+      getCleanArtworkLabels({
+        artworkName: artwork.name,
+        subtypeName: subtype?.name || artwork.subtypeName,
+        variationLabel: artwork.variationLabel,
+        sizeCount: validVariants.length,
+      }),
+    [artwork.name, artwork.subtypeName, artwork.variationLabel, subtype?.name, validVariants.length]
   );
 
   const selectedEntry = validVariants.find((e) => e.variant.id === selectedVariantId);
@@ -213,14 +225,15 @@ export function ArtworkDetailClient({
                   <FavoriteButton artworkId={artwork.id} className="mt-1 shrink-0 h-10 w-10" />
                 )}
               </div>
-              {(subtype?.name || artwork.subtypeName) && (
-                <p className="mt-1.5 font-ui text-xs uppercase tracking-[0.16em] text-[var(--rca-gold-text)]">
-                  {subtype?.name || artwork.subtypeName}
-                </p>
-              )}
-              {artwork.variationLabel && artwork.variationLabel !== (subtype?.name || artwork.subtypeName) && (
-                <p className="mt-1 font-ui text-xs uppercase tracking-[0.16em] text-[var(--rca-ink-muted)]">
-                  {artwork.variationLabel}
+              {(cleanLabels.subtypeLabel || cleanLabels.detailLabel) && (
+                <p className="mt-2 font-ui text-xs uppercase tracking-[0.14em] text-[var(--rca-ink-muted)]">
+                  {cleanLabels.subtypeLabel && (
+                    <span className="text-[var(--rca-gold-text)]">{cleanLabels.subtypeLabel}</span>
+                  )}
+                  {cleanLabels.subtypeLabel && cleanLabels.detailLabel && (
+                    <span aria-hidden="true"> · </span>
+                  )}
+                  {cleanLabels.detailLabel && <span>{cleanLabels.detailLabel}</span>}
                 </p>
               )}
             </div>

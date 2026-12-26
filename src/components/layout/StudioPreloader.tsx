@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { usePathname } from 'next/navigation';
 import { resolveBrandLogo } from '@/lib/mediaUrl';
 
@@ -15,14 +15,9 @@ export function StudioPreloader({
   brandName,
   brandTagline,
   brandLogoUrl,
-  heroVideoUrl,
 }: StudioPreloaderProps) {
   const pathname = usePathname();
-  void heroVideoUrl;
   const [phase, setPhase] = useState<'visible' | 'fading' | 'done'>('done');
-  const minTimeElapsedRef = useRef(false);
-  const videoBufferedRef = useRef(false);
-  const finishedRef = useRef(false);
 
   useEffect(() => {
     if (pathname?.startsWith('/admin')) {
@@ -40,47 +35,21 @@ export function StudioPreloader({
       // Proceed cleanly if sessionStorage is unavailable
     }
 
-    finishedRef.current = false;
-    minTimeElapsedRef.current = false;
-    videoBufferedRef.current = !heroVideoUrl;
     setPhase('visible');
 
-    const startFadeOut = () => {
-      if (finishedRef.current) return;
-      finishedRef.current = true;
+    const fadeTimer = window.setTimeout(() => {
       setPhase('fading');
-      window.setTimeout(() => setPhase('done'), 480);
+    }, 1750);
+
+    const doneTimer = window.setTimeout(() => {
+      setPhase('done');
+    }, 2400);
+
+    return () => {
+      window.clearTimeout(fadeTimer);
+      window.clearTimeout(doneTimer);
     };
-
-    const minTimer = window.setTimeout(() => {
-      minTimeElapsedRef.current = true;
-      if (videoBufferedRef.current) {
-        startFadeOut();
-      }
-    }, 900);
-
-    // Hard cap at 1.4s so visitors see the hero video right away
-    const maxTimer = window.setTimeout(() => {
-      startFadeOut();
-    }, 1400);
-
-    const resolvedName = brandName?.trim() || 'Richa Chandrawanshi Arts';
-  const brandLogo = resolveBrandLogo(brandLogoUrl);
-
-  return () => {
-      window.clearTimeout(minTimer);
-      window.clearTimeout(maxTimer);
-    };
-  }, [pathname, heroVideoUrl]);
-
-  const handleVideoBuffered = () => {
-    videoBufferedRef.current = true;
-    if (minTimeElapsedRef.current && !finishedRef.current) {
-      finishedRef.current = true;
-      setPhase('fading');
-      window.setTimeout(() => setPhase('done'), 480);
-    }
-  };
+  }, [pathname]);
 
   if (phase === 'done') return null;
 
@@ -89,87 +58,134 @@ export function StudioPreloader({
 
   return (
     <div
+      role="status"
+      aria-label={`Loading ${resolvedName}`}
       aria-hidden={phase === 'fading'}
-      className={`fixed inset-0 z-[100] flex flex-col items-center justify-center bg-[#0F0F0E] px-6 text-white transition-opacity duration-500 ${
-        phase === 'fading' ? 'opacity-0 pointer-events-none' : 'opacity-100'
+      className={`fixed inset-0 z-[100] flex flex-col items-center justify-center overflow-hidden bg-[#0B1210] px-6 text-[#F8F5EF] transition-all duration-700 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+        phase === 'fading'
+          ? 'opacity-0 scale-[1.03] pointer-events-none'
+          : 'opacity-100 scale-100'
       }`}
     >
-      {/* Only warm fast local fallback here so LuxuryHero owns the single high-priority Drive video stream */}
-      <video
-        src="/hero/video.mp4"
-        preload="auto"
-        muted
-        playsInline
-        onLoadedData={handleVideoBuffered}
-        onCanPlayThrough={handleVideoBuffered}
-        onError={handleVideoBuffered}
-        className="hidden"
-      />
+      {/* Ambient Luxury Gallery Aura */}
+      <div className="pointer-events-none absolute h-[520px] w-[520px] rounded-full bg-[radial-gradient(circle,rgba(223,192,114,0.16),rgba(40,88,78,0.18)_45%,transparent_72%)] blur-3xl animate-[rcaAuraPulse_2.4s_ease-in-out_infinite]" />
+      <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_center,transparent_38%,rgba(5,8,7,0.72)_100%)]" />
 
-      {/* Ambient Radial Studio Glow */}
-      <div className="pointer-events-none absolute h-80 w-80 rounded-full bg-[radial-gradient(circle,rgba(223,192,114,0.22),transparent_70%)] blur-3xl" />
+      {/* Subtle Museum Frame Corner Brackets */}
+      <div className="pointer-events-none absolute inset-6 sm:inset-10 animate-[rcaFrameIn_900ms_cubic-bezier(0.22,1,0.36,1)_both]">
+        <span className="absolute left-0 top-0 h-8 w-8 border-l border-t border-[#DFC072]/45" />
+        <span className="absolute right-0 top-0 h-8 w-8 border-r border-t border-[#DFC072]/45" />
+        <span className="absolute bottom-0 left-0 h-8 w-8 border-b border-l border-[#DFC072]/45" />
+        <span className="absolute bottom-0 right-0 h-8 w-8 border-b border-r border-[#DFC072]/45" />
+      </div>
 
-      <div className="relative flex flex-col items-center text-center max-w-md space-y-6">
-        <div className="relative flex h-32 w-32 items-center justify-center">
-          <svg
-            viewBox="0 0 120 120"
-            className="animate-hero-orbit absolute inset-0 h-full w-full"
-          >
-            <circle
-              cx="60"
-              cy="60"
-              r="55"
-              fill="none"
-              stroke="#DFC072"
-              strokeWidth="1"
-              strokeDasharray="6 7"
+      {/* Centerpiece Showcase Built Directly Around Full RCA Logo (logo.png artwork, transparent bg) */}
+      <div className="relative z-10 flex flex-col items-center text-center max-w-xl w-full space-y-7">
+        <div className="relative inline-flex items-center justify-center px-4 py-3 overflow-hidden">
+          {/* Brush-Stroke Left-to-Right Reveal of the Real RCA Paintbrush Logo */}
+          <div className="animate-[rcaLogoPaint_1.25s_cubic-bezier(0.22,1,0.36,1)_both]">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src={brandLogo.darkSrc}
+              alt={resolvedName}
+              className={
+                brandLogo.isCustom
+                  ? 'h-24 sm:h-32 w-auto max-w-[300px] sm:max-w-[380px] object-contain drop-shadow-[0_12px_36px_rgba(0,0,0,0.65)]'
+                  : 'w-[240px] sm:w-[340px] md:w-[410px] h-auto object-contain drop-shadow-[0_10px_40px_rgba(223,192,114,0.18)]'
+              }
             />
-            <circle
-              cx="60"
-              cy="60"
-              r="45"
-              fill="none"
-              stroke="#DFC072"
-              strokeOpacity="0.4"
-              strokeWidth="0.8"
-            />
-            <circle cx="60" cy="5" r="2.5" fill="#DFC072" />
-          </svg>
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img
-            src={brandLogo.darkSrc}
-            alt={resolvedName}
-            className={
-              brandLogo.isCustom
-                ? 'h-16 w-16 rounded-full object-contain border border-[#DFC072]/60 shadow-xl'
-                : 'h-14 w-auto max-w-[106px] object-contain drop-shadow-[0_6px_24px_rgba(0,0,0,0.6)]'
-            }
+          </div>
+
+          {/* Diagonal Champagne-Gold Light Sweep Across the Monogram */}
+          <span
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-y-0 -left-1/2 w-1/2 skew-x-[-22deg] bg-gradient-to-r from-transparent via-[#DFC072]/35 to-transparent animate-[rcaGoldSweep_1.45s_cubic-bezier(0.4,0,0.2,1)_350ms_both]"
           />
         </div>
 
-        <div className="space-y-2">
-          <p className="font-ui text-[10px] uppercase tracking-[0.32em] text-[#DFC072]">
-            {brandTagline || 'Resin & Mixed-Media Studio'}
-          </p>
-          {brandLogo.isCustom && (
-            <p className="font-display text-3xl sm:text-4xl tracking-[0.04em] text-white">
-              {resolvedName}
-            </p>
-          )}
+        {/* Center-Out Expanding Hairline Rule */}
+        <div className="w-44 sm:w-64 h-[1px] bg-white/10 overflow-hidden">
+          <div className="h-full w-full origin-center bg-gradient-to-r from-transparent via-[#DFC072] to-transparent animate-[rcaLineDraw_1.4s_cubic-bezier(0.22,1,0.36,1)_150ms_both]" />
         </div>
 
-        <div className="w-48 h-[2px] overflow-hidden rounded-full bg-white/15">
-          <div className="h-full w-full origin-left bg-gradient-to-r from-[#B59A5B] via-[#DFC072] to-[#FAF8F4] animate-[rcaRevealBar_1.1s_cubic-bezier(0.22,1,0.36,1)_forwards]" />
-        </div>
+        {/* Studio Tagline */}
+        <p className="font-ui text-[10px] sm:text-[11px] uppercase tracking-[0.38em] text-[#DFC072]/90 animate-[rcaTaglineIn_900ms_cubic-bezier(0.22,1,0.36,1)_550ms_both]">
+          {brandTagline || 'Resin & Mixed-Media Studio'}
+        </p>
       </div>
 
       <style jsx>{`
-        @keyframes rcaRevealBar {
+        @keyframes rcaLogoPaint {
           0% {
-            transform: scaleX(0.06);
+            opacity: 0;
+            clip-path: inset(0 100% 0 0);
+            transform: scale(1.045) translateY(8px);
+            filter: brightness(0.75);
+          }
+          30% {
+            opacity: 1;
+          }
+          100% {
+            opacity: 1;
+            clip-path: inset(0 0% 0 0);
+            transform: scale(1) translateY(0);
+            filter: brightness(1);
+          }
+        }
+        @keyframes rcaGoldSweep {
+          0% {
+            transform: translateX(0%) skewX(-22deg);
+            opacity: 0;
+          }
+          25% {
+            opacity: 1;
+          }
+          100% {
+            transform: translateX(420%) skewX(-22deg);
+            opacity: 0;
+          }
+        }
+        @keyframes rcaLineDraw {
+          0% {
+            transform: scaleX(0);
+            opacity: 0.2;
           }
           100% {
             transform: scaleX(1);
+            opacity: 1;
+          }
+        }
+        @keyframes rcaTaglineIn {
+          0% {
+            opacity: 0;
+            transform: translateY(10px);
+            letter-spacing: 0.5em;
+          }
+          100% {
+            opacity: 1;
+            transform: translateY(0);
+            letter-spacing: 0.38em;
+          }
+        }
+        @keyframes rcaFrameIn {
+          0% {
+            opacity: 0;
+            transform: scale(1.03);
+          }
+          100% {
+            opacity: 1;
+            transform: scale(1);
+          }
+        }
+        @keyframes rcaAuraPulse {
+          0%,
+          100% {
+            opacity: 0.7;
+            transform: scale(0.95);
+          }
+          50% {
+            opacity: 1;
+            transform: scale(1.08);
           }
         }
       `}</style>

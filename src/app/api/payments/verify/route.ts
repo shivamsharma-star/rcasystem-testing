@@ -4,7 +4,7 @@ import { sendAdminFcmPushNotification } from '@/lib/firebase/fcmAdmin';
 import {
   fetchRazorpayPaymentLinkStatus,
   fetchRazorpayQrStatus,
-  isRazorpayConfigured,
+  resolveRazorpayCredentials,
   verifyRazorpayCheckoutSignature,
 } from '@/lib/payments/razorpay';
 import {
@@ -139,7 +139,8 @@ export async function POST(request: Request) {
     return NextResponse.json({ verified: true, alreadyPaid: true, order, payment: target });
   }
 
-  if (!isRazorpayConfigured) {
+  const rzpCreds = await resolveRazorpayCredentials(bearerToken);
+  if (!rzpCreds.configured) {
     return NextResponse.json({
       verified: false,
       remoteStatus: 'razorpay_keys_not_configured',
@@ -159,6 +160,7 @@ export async function POST(request: Request) {
       razorpayOrderId: body.razorpayOrderId,
       razorpayPaymentId: body.razorpayPaymentId,
       razorpaySignature: body.razorpaySignature,
+      keySecret: rzpCreds.keySecret,
     });
     if (!validSig) {
       return NextResponse.json({ verified: false, error: 'Invalid Razorpay payment signature' }, { status: 400 });
@@ -177,8 +179,8 @@ export async function POST(request: Request) {
 
   // 2. Payment Link or Dynamic QR API verification
   const remote = target.razorpayPaymentLinkId
-    ? await fetchRazorpayPaymentLinkStatus(target.razorpayPaymentLinkId)
-    : await fetchRazorpayQrStatus(target.razorpayQrId || '');
+    ? await fetchRazorpayPaymentLinkStatus(target.razorpayPaymentLinkId, rzpCreds)
+    : await fetchRazorpayQrStatus(target.razorpayQrId || '', rzpCreds);
 
   if (remote.status === 'paid') {
     const result = await finalizeVerifiedPayment({

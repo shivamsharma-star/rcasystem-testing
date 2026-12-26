@@ -1,0 +1,797 @@
+================================================================================
+RICHA CHANDRAWANSHI ARTS (RCA) — FULL PROJECT REQUIREMENTS SPECIFICATION
+FUNCTIONAL & NON-FUNCTIONAL REQUIREMENTS FOR COST CALCULATION & BILLING
+================================================================================
+
+Document Purpose   : Master Functional Requirements (FR), Non-Functional
+                     Requirements (NFR), and Billing/Cost-Calculation Scope
+                     covering the Next.js Web Application, Flutter Studio Admin
+                     Application, Backend APIs, Cloud Infrastructure, Payments,
+                     AI Modules, and Operations built for Richa Chandrawanshi Arts.
+Technology Partner : Softmax.in (https://softmax.in | https://clients.softmax.in)
+Date Prepared      : 2026-12-23
+Version            : 1.0
+Pricing / Rates    : Intentionally marked [TBD] — fill in commercial rates,
+                     hours, GST, and currency per client agreement.
+
+================================================================================
+1. VERIFIED PROJECT & CODEBASE SCOPE SUMMARY
+================================================================================
+
+This project is NOT a simple shopping-cart site. It is a full-stack luxury art
+catalogue, bespoke commission/enquiry platform, workshop booking hub, AI
+concierge, hybrid payment portal, dual-platform admin suite (Web + Native
+Flutter), cloud media pipeline, and transactional messaging system.
+
+Codebase Inventory (measured directly from repository):
+- Next.js Web App & APIs (src/)         : 134 files | ~41,017 lines (TS/TSX/CSS)
+  - App Router Page Routes              : 21 routes
+  - Server API Route Handlers           : 28 endpoints
+  - Web Admin Console Modules           : 14 tabs + rich sub-tabs
+- Flutter Studio Admin App (lib/)       : 31 Dart files | ~15,785 lines
+  - Native Admin Navigation Modules     : 15 tabs + mobile bottom navigation
+  - Target Platforms Configured         : Android, iOS, Web, Windows, macOS
+- Automated Test Suite (tests/)         : 4 files | ~741 lines
+  - ai.test.ts, payments.test.ts, users-and-drive.test.ts, validators.test.ts
+- Firebase Infra & Ops (firebase/)      : 6 files | ~799 lines
+  - firestore.rules, storage.rules, firestore.indexes.json, seed.ts,
+    backup.mjs, restore.mjs
+
+Core Technology Stack:
+- Web Frontend / SSR    : Next.js 15+ (App Router), React 19, TypeScript 5,
+                          Tailwind CSS 4, Lucide Icons
+- Mobile/Desktop Admin  : Flutter (Dart >=3.3.0), Material Design, video_player,
+                          image_picker, pdf, archive, path_provider, share_plus
+- Auth & Database       : Firebase Authentication (Google Sign-In + One Tap),
+                          Cloud Firestore, Firebase Storage, Firebase Admin SDK,
+                          Firebase Cloud Messaging (FCM Web & Mobile Push)
+- Cloud Media Storage   : Google Drive API v3 (OAuth2 Refresh Token or Service
+                          Account) with streaming proxy & Drive file permissions
+- Payments              : Razorpay (Orders, Checkout, Payment Links, Dynamic
+                          Single-Use UPI QR, HMAC-SHA256 Webhooks) + Manual
+                          NPCI UPI QR fallback with UTR/screenshot verification
+- Email / Messaging     : Nodemailer (Brevo SMTP relay) + Resend API fallback,
+                          custom CORS & API-key protected mail endpoints for Flutter
+- AI / LLM              : Grok / OpenAI-compatible Chat API with custom RAG
+                          knowledge indexing over live studio Firestore data
+- Document Exports      : PDF (jsPDF / autotable & Dart pdf), Excel (.xlsx),
+                          CSV (with UTF-8 BOM) across both Web & Flutter
+- Hosting / Deployment  : Vercel (Next.js) + Firebase Blaze Plan
+
+================================================================================
+2. FUNCTIONAL REQUIREMENTS (FR)
+================================================================================
+
+--------------------------------------------------------------------------------
+2.1 PUBLIC WEBSITE & GALLERY STOREFRONT (NEXT.JS) — FR-WEB
+--------------------------------------------------------------------------------
+FR-WEB-01  Dynamic Home Page (/)
+           - Announcement bar, luxury hero section with image/video poster,
+             primary & secondary CTAs, hero highlights, atelier link.
+           - Bestsellers showcase driven by Firestore bestsellerIds.
+           - Ethos/quote section, featured themes grid, upcoming workshop banner.
+           - Interactive Space Visualizer allowing users to preview artworks
+             across 3 lighting moods (North Daylight, Warm 2700K Spot, Evening
+             Ambient) and multiple medium categories.
+           - Atelier Process timeline stages (configurable from admin).
+           - Artist Spotlight & rotating Brand Logos banner.
+           - Instagram Reels strip with playback support.
+           - Journal article preview cards.
+           - Toggleable hardcoded/default-settings override flags per section
+             for instant fallback or rapid merchandising.
+
+FR-WEB-02  Dynamic Catalogue & Navigation
+           - Firestore-driven header navigation with groups (collections vs.
+             top-level links), mobile menu, language switcher, account menu,
+             and Pay Order link.
+           - Complete artworks index (/artworks) and group pages
+             (/collections/[groupSlug]).
+           - Theme pages (/collections/[groupSlug]/[themeSlug]) with artwork
+             filtering and grouping.
+           - Support for 8 configurable Master Size slots (in INCHES ONLY,
+             supporting TBD/blank dimensions until confirmed by studio).
+           - Support for multiple entity statuses: draft, coming_soon, live,
+             hidden, archived.
+
+FR-WEB-03  Artwork Detail Page (/artworks/[slug])
+           - High-resolution multi-media gallery (primary, closeup, mockup,
+             video) with zoom capability.
+           - Variant selector (variation group, size in inches, availability:
+             available / made_to_order / draft / sold_out, lead time in weeks).
+           - Conditional pricing display: shows INR price when showPrice=true
+             and price exists; otherwise displays "Price on enquiry".
+           - Action routing based on defaultAction ("enquiry" or "consultation")
+             plus WhatsApp concierge button and cross-linked related artworks.
+           - Save/toggle Favorite artwork button persisted to user profile.
+
+FR-WEB-04  Coming Soon & Launch Manager Pages (/coming-soon/[slug])
+           - Dedicated teaser page with teaser media, copy, ribbon label,
+             optional countdown timer (only shown when launchAt IST timestamp
+             is set), and Notify Me email opt-in.
+           - Support for auto-publish scheduling flag.
+
+FR-WEB-05  Custom Artworks & Collaborations
+           - Dedicated Custom Artworks showcase (/custom-artworks) with
+             expandable bespoke categories, highlights, and galleries.
+           - Collaborations page (/collaborations) showcasing partner projects.
+
+FR-WEB-06  Workshops Hub (/workshops)
+           - Three workshop formats: Private (with small/medium/large tiers,
+             participant range, optional minimum billing, notes), Online, and
+             Offline (city-specific venues).
+           - City filter, calendar/date view, seats note, cover image, offers
+             section, and editable FAQs.
+           - Automatic archiving behavior for past events.
+           - Workshop registration form supporting dynamic admin-defined custom
+             fields.
+
+FR-WEB-07  Journal / Studio Essays (/journal, /journal/[slug])
+           - Article listing explorer with category filtering.
+           - Individual article page with cover media, inline images/videos,
+             author, publication date, share button, and Article JSON-LD SEO.
+
+FR-WEB-08  About, Contact, Legal, Unsubscribe & Credits
+           - About page (/about) with artist bio, photo, achievements, and
+             media coverage links.
+           - Contact page (/contact) with studio details, WhatsApp/social links,
+             and validated contact form with CAPTCHA.
+           - Legal pages (/legal/[slug]) for Privacy Policy, Terms, Shipping/
+             Delivery, and Refund Policy.
+           - Newsletter / launch alert Unsubscribe page (/unsubscribe).
+           - Developer attribution page (/devlopedby) for Softmax.in.
+
+FR-WEB-09  Global UX & Brand Chrome
+           - Studio preloader, custom luxury cursor, scroll progress bar,
+             reveal animations, shimmer loading states, custom error/404 pages.
+           - Floating WhatsApp Concierge and AI Art Concierge launcher.
+           - Cookie / analytics consent banner.
+           - Theme provider and centralized design tokens (3-font system:
+             Cormorant Garamond, Jost, Inter).
+
+--------------------------------------------------------------------------------
+2.2 AUTHENTICATION, ROLES & CUSTOMER DASHBOARD — FR-AUTH
+--------------------------------------------------------------------------------
+FR-AUTH-01 Google Sign-In & Google One Tap
+           - Firebase Auth GoogleAuthProvider popup/redirect sign-in.
+           - Google One Tap prompt (accounts.google.com/gsi/client) mapped to
+             Firebase signInWithCredential.
+           - Sign-in required banner for protected actions (enquiries,
+             registrations, favorites, dashboard).
+
+FR-AUTH-02 User Profile Synchronization & Welcome Email
+           - Server endpoint (/api/auth/sync-user) creates/updates users/{uid}
+             in Firestore, records lastLoginAt, assigns role (customer by
+             default; owner if email matches ADMIN_EMAILS or custom claims).
+           - Sends automated branded welcome email on first sign-in (tracked
+             via welcomeEmailSent / welcomeEmailStatus).
+           - Triggers optional admin notification (FCM / email) on new user
+             signup or every login.
+
+FR-AUTH-03 Role-Based Access Control (RBAC)
+           - Three roles: owner, editor, customer.
+           - Owners can promote/demote users (isAdmin flag & role) from Admin.
+           - Strict Firestore Security Rules preventing customers from
+             self-escalating isAdmin or role or reading others' records.
+
+FR-AUTH-04 Customer Dashboard (/dashboard)
+           - Authenticated user workspace backed by /api/user/dashboard.
+           - Displays saved favorite artworks, submitted enquiries & statuses,
+             workshop registrations, contact messages, confirmed orders,
+             payment history, and outstanding balances.
+           - Manage default delivery address, WhatsApp number, and Instagram ID.
+           - Quick access to pay pending orders via /pay/[orderRef].
+
+--------------------------------------------------------------------------------
+2.3 ENQUIRIES, FORMS, LOCATION & ANTI-SPAM — FR-FORM
+--------------------------------------------------------------------------------
+FR-FORM-01 Order Request & Consultation Form (/order-request)
+           - Supports two enquiry modes: quick and full.
+           - Multi-item line selection (artwork, theme, variant, size in inches,
+             quantity).
+           - Captures customer name, Instagram ID, WhatsApp, email, country,
+             delivery address, pincode, city, state, delivery phone,
+             customization notes, expected delivery date, consent checkbox.
+           - Supports uploading a reference image via /api/media/upload.
+           - Appends runtime admin-configured custom form fields.
+
+FR-FORM-02 Indian Pincode Auto-Lookup & Country Data
+           - Curated Indian pincode prefix/region auto-suggest helper
+             (src/data/pincodes.ts) and country list (src/data/countries.ts).
+
+FR-FORM-03 Interactive Location Map Picker
+           - Map pin picker (LocationMapPicker.tsx) storing optional latitude
+             and longitude coordinates (mapCoordinates) on enquiries.
+
+FR-FORM-04 Server-Signed SVG CAPTCHA
+           - Stateless HMAC-SHA256 signed challenge/response SVG CAPTCHA
+             (/api/captcha, src/lib/captcha.ts) with 10-minute TTL, noise lines,
+             and dots to deter automated spam without external CAPTCHA fees.
+
+FR-FORM-05 Dynamic Runtime Form Builder Support
+           - Supports custom fields on enquiry, workshop, and contact forms.
+           - Field types: text, textarea, select, number, date, time, email, tel.
+           - Configurable label, placeholder, options, helperText, required,
+             active, order, and isCore protection flag.
+
+FR-FORM-06 Subscribers & Notify-Me Flow
+           - Email opt-in with explicit consent recording, linked artwork/theme
+             slug, active/unsubscribed lifecycle, and timestamp tracking.
+
+--------------------------------------------------------------------------------
+2.4 ORDER COST CALCULATION, PAYMENT & BILLING ENGINE — FR-PAY
+--------------------------------------------------------------------------------
+Note: This section covers BOTH the functional requirements of RCA's internal
+order/payment engine AND the billing workflows exposed to customers and staff.
+
+FR-PAY-01  Deterministic INR Order Calculation (src/lib/payments/calculations.ts)
+           - All monetary calculations executed deterministically in integer
+             INR rupees (avoiding floating-point rounding drift).
+           - Line item total = max(1, round(quantity)) * max(0, round(unitAmountInr)).
+           - Subtotal = sum of all line item totals.
+           - Shipping charge clamped to >= 0.
+           - Discount clamped to [0, subtotalInr + shippingInr] so order total
+             can never become negative.
+           - Final Total = subtotalInr + shippingInr - discountInr.
+
+FR-PAY-02  Order Reference Generation & Lifecycle
+           - Unique human-readable order references formatted RCA-YYYY-####.
+           - Orders can be created standalone or converted from Enquiries or
+             Workshop Registrations (retaining linked enquiryId /
+             workshopRegistrationId / linkedOrderRef).
+           - Full status lifecycle: confirmed -> advance_paid -> paid ->
+             in_production -> shipped -> delivered (plus cancelled, refunded).
+
+FR-PAY-03  Multi-Stage Payment Allocation & Balance Recomputation
+           - Payment purposes supported: advance, balance, full.
+           - paidAmountInr is recomputed strictly from PaymentRecords with
+             status === 'paid' (pending, failed, expired, or manual_review
+             attempts are never double-counted).
+           - outstandingInr = max(0, totalInr - paidAmountInr).
+           - Status transitions automatically: confirmed -> advance_paid (when
+             0 < paid < total) -> paid (when paid >= total).
+           - Cancelled and refunded statuses are preserved against accidental
+             overwrite.
+
+FR-PAY-04  Hybrid Payment Portal (/pay and /pay/[orderRef])
+           - Order reference lookup page (/pay) and dedicated payment page
+             (/pay/[orderRef]).
+           - Displays itemized order summary, shipping, discount, total, paid
+             amount, outstanding balance, and prior payment records.
+           - Supports payment methods: razorpay_link, razorpay_qr, manual_upi,
+             or both.
+
+FR-PAY-05  Razorpay Server-Side Integration
+           - Strictly server-side API credentials (never exposed to browser).
+           - Create Razorpay Orders (/v1/orders) in paise (INR * 100).
+           - Create Razorpay Payment Links (/v1/payment_links) with customer
+             details, email notifications, reminder flag, notes metadata, and
+             callback URL.
+           - Create Razorpay Dynamic Single-Use Fixed-Amount UPI QR codes
+             (/v1/payments/qr_codes).
+           - Status polling endpoints for payment links and QR code captures.
+           - Graceful preview/simulation mode when Razorpay keys are absent.
+
+FR-PAY-06  Cryptographic Payment & Webhook Verification
+           - Checkout signature verification via HMAC-SHA256 + timingSafeEqual
+             on `razorpayOrderId|razorpayPaymentId` (/api/payments/verify).
+           - Webhook receiver (/api/payments/razorpay/webhook) verifying
+             X-Razorpay-Signature against raw request body using
+             RAZORPAY_WEBHOOK_SECRET.
+           - Handles payment_link.paid, qr_code.credited, payment.captured,
+             payment.failed with idempotent event ID deduplication.
+
+FR-PAY-07  Manual NPCI UPI QR Fallback & Verification Workflow
+           - Generates NPCI-compliant deep link:
+             upi://pay?pa=<VPA>&pn=<Payee>&am=<0.00>&cu=INR&tn=<orderRef>
+             using encodeURIComponent (%20 encoding for GPay/PhonePe/Paytm/BHIM).
+           - Validates UPI VPA syntax via regex.
+           - Customer submits UTR number, transaction time, payer UPI ID, and
+             optional payment screenshot -> status set to `manual_review`.
+           - Studio staff reviews timestamp match hint, inspects screenshot,
+             and approves (manuallyVerified=true, verifiedByEmail, audit log,
+             order balance recompute) or rejects with reason.
+
+FR-PAY-08  Payment & Order Audit Trail
+           - Immutable server-written audit entries (orders/{id}/audit) logging
+             actorEmail, action, details, and timestamp for every status or
+             payment change (direct client writes blocked by Firestore rules).
+
+FR-PAY-09  Transactional Billing & Payment Emails
+           - Automated emails for order created, payment link issued, payment
+             verified, and optional admin alerts on payment receipt.
+
+FR-PAY-10  Financial & Operational Data Exports
+           - Export orders, enquiries, registrations, messages, catalogue, and
+             users in CSV (UTF-8 BOM), Excel (.xlsx with auto-sized columns),
+             and branded A4 PDF tables (portrait/landscape auto-orientation,
+             page numbering) on both Next.js Web Admin and Flutter Admin.
+
+--------------------------------------------------------------------------------
+2.5 NEXT.JS SERVER API BACKEND — FR-API
+--------------------------------------------------------------------------------
+All 28 App Router API route handlers:
+- Public & Customer APIs:
+  1.  GET  /api/health
+  2.  GET  /api/catalogue
+  3.  GET  /api/captcha
+  4.  POST /api/enquiries
+  5.  POST /api/contact
+  6.  POST /api/workshops/register
+  7.  POST /api/subscribers (plus unsubscribe handling)
+  8.  GET  /api/orders/[orderRef]
+  9.  POST /api/payments/razorpay
+  10. POST /api/payments/razorpay/webhook
+  11. POST /api/payments/verify
+  12. POST /api/payments/manual-upi
+  13. GET  /api/auth/me
+  14. POST /api/auth/sync-user
+  15. GET  /api/user/dashboard
+  16. POST /api/media/upload
+  17. GET  /api/media/drive/[fileId] (streaming proxy for Drive assets)
+  18. GET  /api/instagram/resolve
+  19. GET  /api/instagram/stream
+  20. POST /api/ai/concierge
+- Staff / Admin / External Client APIs:
+  21. GET/POST/PATCH/DELETE /api/admin/[resource] (unified CRUD & workflow
+      handler for dashboard, enquiries, workshop-registrations, contact-messages,
+      orders, catalogue parts, journal, workshops parts, users, settings,
+      admins, media-assets, seed)
+  22. GET/POST /api/admin/google-drive
+  23. GET      /api/admin/google-drive/callback (OAuth2 flow)
+  24. POST     /api/admin/media/upload
+  25. DELETE   /api/admin/media/delete
+  26. POST     /api/ai/admin-agent
+  27. GET/POST/OPTIONS /api/email/send (CORS + x-api-key MAIL_API_KEY or admin
+      Firebase ID token)
+  28. GET/POST/OPTIONS /api/email/template (templated HTML email sender)
+
+--------------------------------------------------------------------------------
+2.6 AI / LLM FEATURES (PUBLIC CONCIERGE & ADMIN AGENT) — FR-AI
+--------------------------------------------------------------------------------
+FR-AI-01  Public AI Art Concierge (/api/ai/concierge + AiArtConcierge.tsx)
+          - Grounded via custom server-side RAG knowledge index built from live
+            groups, themes, artworks, custom categories, workshops, journal
+            posts, and site settings (src/lib/ai/rag.ts).
+          - Keeps last 10 conversation turns and retrieves top 8 relevant
+            knowledge chunks per query.
+          - Supports English, Hindi, and Hinglish responses.
+          - Enforces inches-only dimension reporting and price-on-enquiry rules.
+          - Returns structured JSON: conversational reply, up to 3 linked
+            artwork recommendations (with order links), and 3 follow-up prompts.
+          - Reports real API error/status transparently when provider fails.
+
+FR-AI-02  Staff AI Admin Agent (/api/ai/admin-agent)
+          - Protected by verifyStaffFromRequest.
+          - Converts natural-language admin prompts into structured creation/
+            update plans for: artwork, theme, workshop, journal, form_field,
+            site_settings, and email_draft.
+          - Includes deterministic fallback plan builder if AI API is unavailable
+            (parsing INR amounts, cities, dates, workshop types, slugs).
+
+--------------------------------------------------------------------------------
+2.7 WEB STUDIO ADMIN CONSOLE (/admin) — FR-ADM
+--------------------------------------------------------------------------------
+14 complete studio management tabs with section-lazy data loading:
+FR-ADM-01 Overview & Analytics (KPIs, counts, charts via AdminAnalytics.tsx)
+FR-ADM-02 Enquiries Inbox (quick/full requests, status updates, link/convert
+          to order, delete, export)
+FR-ADM-03 Workshop Sign-Ups (status pipeline, link to order, delete, export)
+FR-ADM-04 Contact Messages Inbox (reply tracking, status archive, export)
+FR-ADM-05 Orders & Payments Console (create/edit orders, line items, shipping,
+          discount, Razorpay link/QR generation, manual UPI review & approval/
+          rejection with time-match hints, audit log viewer, exports)
+FR-ADM-06 Catalogue & Master Sizes Manager (groups, themes, artworks, variants,
+          8 master size slots, subtypes, custom categories, media picker,
+          status & pricing toggles)
+FR-ADM-07 Journals CMS (rich essays, cover & inline image/video media, SEO,
+          publish status)
+FR-ADM-08 Workshop Events Manager (private tiers, offers, FAQs, cities, online/
+          offline schedule CRUD)
+FR-ADM-09 Runtime Form Builder (customize enquiry, workshop, and contact fields)
+FR-ADM-10 Users, Roles & Subscribers Manager (toggle isAdmin/role, view users,
+          manage newsletter/notify-me subscribers)
+FR-ADM-11 Email Composer (single & bulk emails, templates, delivery logs)
+FR-ADM-12 Branding, Hero, Visualizer, About, Reels & Cloud Vault (Google Drive
+          OAuth connection bar, media upload/delete, CloudMediaPickerModal,
+          Instagram reel URL resolver, homepage section override toggles)
+FR-ADM-13 Launch Schedule Manager (coming_soon dates, countdowns, ribbons)
+FR-ADM-14 Notifications, FCM & Payment Settings (UPI VPA/name, FCM toggles,
+          email notification toggles for admin & customer events, diagnostics
+          for Firebase Admin, Google Drive, Razorpay, Mailer status)
+
+--------------------------------------------------------------------------------
+2.8 FLUTTER NATIVE STUDIO ADMIN APP (flutterapplication) — FR-FLT
+--------------------------------------------------------------------------------
+Cross-platform native admin companion app (`rca_studio_admin`) connected
+directly to Firebase Firestore, Auth, FCM, Google Drive, and Next.js Mail &
+Payment APIs.
+
+FR-FLT-01 Native Authentication & Role Gate
+          - Firebase Auth + Google Sign-In (`google_sign_in`).
+          - Verifies staff/admin authorization before granting dashboard access.
+
+FR-FLT-02 Adaptive Multi-Platform Shell & Navigation
+          - Desktop/tablet sidebar navigation + mobile 4-tab bottom bar (Home,
+            Orders, Gallery, Menu) + quick-action tiles with live badge counts.
+          - Launcher icons generated for Android, iOS, Web, Windows, and macOS.
+
+FR-FLT-03 Complete 15-Tab Admin Feature Parity
+          1.  Overview (overview_tab.dart)
+          2.  Enquiries (enquiries_tab.dart)
+          3.  Workshop Sign-Ups (workshops_reg_tab.dart)
+          4.  Contact Messages (contact_messages_tab.dart)
+          5.  Orders & Payments (orders_payments_tab.dart)
+          6.  Catalogue & Sizes (catalogue_tab.dart)
+          7.  Journals (journal_tab.dart)
+          8.  Workshop Events (workshops_cms_tab.dart)
+          9.  Form Builder (form_builder_tab.dart)
+          10. Users & Subscribers (users_outreach_tab.dart)
+          11. Email Composer (email_composer_tab.dart)
+          12. Cloud Gallery (cloud_gallery_tab.dart)
+          13. Branding & Reels (branding_reels_tab.dart)
+          14. Launch Schedule (launch_schedule_tab.dart)
+          15. Payments, Alerts & Settings (settings_tab.dart)
+
+FR-FLT-04 Direct Backend & Cloud Services Layer
+          - firestore_service.dart: Direct real-time Firestore CRUD & streams.
+          - google_drive_service.dart: Upload/browse/manage studio media in
+            Google Drive via backend endpoints.
+          - mail_api_service.dart: Calls Next.js /api/email/send & /template
+            with secure API key / ID token.
+          - payment_api_service.dart: Triggers Razorpay links/QR and payment
+            verification via Next.js server APIs (secrets stay server-side).
+          - app_cache.dart: Client-side caching for snappy mobile UX.
+
+FR-FLT-05 Rich Native Media & Field Picker
+          - image_picker for gallery/camera uploads.
+          - video_player for inline reel/video previews inside admin forms.
+          - Reusable media_picker_field.dart (~43 KB) integrating local upload
+            and Cloud Gallery browsing.
+
+FR-FLT-06 Native Push Notifications (FCM)
+          - firebase_messaging integration for new user signups, logins,
+            enquiries/registrations/messages, and payments.
+
+FR-FLT-07 Native File Export & Share Sheet
+          - export_service.dart generating PDF, Excel (.xlsx via archive),
+            and CSV files written to device temp storage (path_provider) and
+            shared natively via share_plus (WhatsApp, Email, Drive, etc.).
+
+--------------------------------------------------------------------------------
+2.9 MULTILINGUAL, MEDIA PIPELINE, SEO & ANALYTICS — FR-INT
+--------------------------------------------------------------------------------
+FR-INT-01 Multilingual UI (6 Languages)
+          - LanguageProvider + LanguageSwitcher supporting English (en),
+            Hindi (hi), Kannada (kn), Telugu (te), Tamil (ta), Malayalam (ml)
+            covering navigation, artwork CTAs, and footer copy.
+
+FR-INT-02 Google Drive API v3 Media Pipeline
+          - Dual auth modes: OAuth2 Refresh Token (personal Gmail My Drive) OR
+            Service Account (Workspace Shared Drive) OR runtime session token.
+          - Sets public-read Drive permissions, stores metadata in Firestore
+            `mediaAssets`, and streams assets via /api/media/drive/[fileId].
+          - Supports upload and deletion synchronization between Firestore and
+            Google Drive.
+
+FR-INT-03 Instagram Reel Resolver & Stream Proxy
+          - Server-side endpoints (/api/instagram/resolve, /stream) to resolve
+            reel metadata/thumbnails and stream video safely for homepage reels.
+
+FR-INT-04 SEO & Structured Data
+          - Auto-generated dynamic /sitemap.xml and /robots.txt.
+          - Open Graph metadata, canonical URLs, dynamic page titles.
+          - JSON-LD structured data (Organization, Product, Article, Event).
+
+FR-INT-05 Google Analytics 4 (GA4) & Consent
+          - GA4 measurement integration with ConsentBanner and custom event
+            tracking (src/lib/analytics.ts, e.g., enquire_click, whatsapp_click).
+
+FR-INT-06 Email Notification System
+          - Dual provider support: Brevo SMTP relay (smtp-relay.brevo.com:587)
+            via Nodemailer, or Resend API fallback.
+          - Branded HTML templates for welcome emails, order confirmation,
+            payment links, payment verified, admin alerts, and bulk outreach.
+
+--------------------------------------------------------------------------------
+2.10 DATA OPS, SEEDING & BACKUP/RESTORE — FR-OPS
+--------------------------------------------------------------------------------
+FR-OPS-01 Database Seed Script (firebase/seed.ts, src/data/seed.ts)
+          - Idempotent seeding of canonical RCA groups, themes, artworks,
+            master sizes, custom categories, workshops, journal posts, and
+            site settings.
+
+FR-OPS-02 Firestore Backup & Restore CLI Utilities
+          - Standalone backup.mjs (~10 KB) exporting Firestore collections to
+            firebasebackup/.
+          - Standalone restore.mjs (~10 KB) restoring backed-up collections.
+
+FR-OPS-03 Local Seeded Fallback Store
+          - Automatic local JSON fallback mode when Firebase Admin/Client env
+            vars are not configured, enabling zero-credential local previews and
+            testing of every page and admin module.
+
+================================================================================
+3. NON-FUNCTIONAL REQUIREMENTS (NFR)
+================================================================================
+
+--------------------------------------------------------------------------------
+3.1 PERFORMANCE & EFFICIENCY — NFR-PERF
+--------------------------------------------------------------------------------
+NFR-PERF-01 Next.js SSR/ISR & Static Caching
+            - Public catalogue pages leverage server rendering / ISR; hero
+              assets served with `Cache-Control: public, max-age=604800,
+              stale-while-revalidate=2592000`.
+NFR-PERF-02 Next.js Image Optimization
+            - Automatic AVIF/WebP image format delivery via next/image with
+              remotePatterns whitelist (Firebase, Google Drive, Instagram,
+              Unsplash, studio domain).
+NFR-PERF-03 Lazy Section Loading in Admin
+            - Web Admin tabs request only their required resource sections
+              (TAB_REQUIRED_SECTIONS) rather than fetching the entire database
+              on initial load.
+NFR-PERF-04 Flutter Runtime Caching & Perceived Speed
+            - Local app_cache.dart plus shimmer skeleton loaders on both Web
+              and Flutter to minimize perceived latency and redundant reads.
+NFR-PERF-05 Production Build Targets
+            - Target Core Web Vitals (LCP < 2.5s, CLS < 0.1, INP < 200ms) on
+              standard 4G mobile networks once production images are compressed.
+
+--------------------------------------------------------------------------------
+3.2 SECURITY & ACCESS CONTROL — NFR-SEC
+--------------------------------------------------------------------------------
+NFR-SEC-01 Zero Client Secret Exposure
+           - Private credentials (FIREBASE_ADMIN_PRIVATE_KEY,
+             RAZORPAY_KEY_SECRET, RAZORPAY_WEBHOOK_SECRET, GOOGLE_DRIVE_*
+             secrets, SMTP_PASS, RESEND_API_KEY, MAIL_API_KEY, GROK_API_KEY)
+             strictly server-only and never prefixed with NEXT_PUBLIC_.
+NFR-SEC-02 Strict Firestore & Storage Security Rules
+           - Public reads limited strictly to `live` or `coming_soon` items
+             (draft/hidden/archived excluded).
+           - Users can only read/write their own profile, enquiries, orders,
+             and registrations; privilege escalation (`isAdmin`/`role`) blocked.
+           - `orders/{id}/audit` is write-disabled for clients (Admin SDK only).
+NFR-SEC-03 Cryptographic Webhook & Payment Verification
+           - HMAC-SHA256 verification using constant-time `crypto.timingSafeEqual`
+             for both Razorpay checkout callbacks and webhooks.
+NFR-SEC-04 HTTP Security Headers
+           - X-Frame-Options: SAMEORIGIN
+           - X-Content-Type-Options: nosniff
+           - Referrer-Policy: strict-origin-when-cross-origin
+           - Cross-Origin-Opener-Policy: same-origin-allow-popups (for Google
+             Sign-In popup compatibility)
+           - SVG Image CSP sandbox (`default-src 'self'; script-src 'none'`).
+NFR-SEC-05 External API Authentication & CORS
+           - /api/email/* requires either valid `x-api-key` (MAIL_API_KEY) or
+             verified admin Firebase ID token; configurable allowed origins.
+NFR-SEC-06 Input Validation & Anti-Spam
+           - Zod schema validation on API payloads (src/lib/validators.ts).
+           - Stateless HMAC-signed SVG CAPTCHA on public contact/enquiry forms.
+           - Optional Firebase App Check (reCAPTCHA v3) environment support.
+NFR-SEC-07 Environment Hygiene
+           - Secrets excluded from git via `.gitignore`; template documented in
+             `.env.example`.
+
+--------------------------------------------------------------------------------
+3.3 RELIABILITY, AVAILABILITY & DATA INTEGRITY — NFR-REL
+--------------------------------------------------------------------------------
+NFR-REL-01 Idempotent Payment Webhook Processing
+           - Deduplicates Razorpay webhook events by event ID so retried
+             deliveries never double-count payments or corrupt order totals.
+NFR-REL-02 Integer-Rupee Monetary Integrity
+           - All INR totals, discounts, shipping, paid amounts, and balances use
+             clamped integer arithmetic with zero negative total risk.
+NFR-REL-03 Graceful Degradation & Fallback Modes
+           - Local JSON store fallback when Firebase is unconfigured.
+           - Preview/simulation mode when Razorpay keys are unconfigured.
+           - Deterministic fallback plan builder in AI Admin Agent.
+           - Hardcoded/default content toggle flags in SiteSettingsHome.
+NFR-REL-04 Error Handling & Boundaries
+           - Next.js global error.tsx, loading.tsx, not-found.tsx routes.
+           - Windows dev pack-cache crash mitigation in next.config.ts.
+           - Structured JSON error responses across all API routes.
+NFR-REL-05 Backup & Disaster Recovery
+           - Scripted Firestore backup & restore tooling (backup.mjs /
+             restore.mjs) for point-in-time exports and migration recovery.
+
+--------------------------------------------------------------------------------
+3.4 SCALABILITY & EXTENSIBILITY — NFR-SCAL
+--------------------------------------------------------------------------------
+NFR-SCAL-01 Serverless Auto-Scaling
+            - Vercel serverless deployment for Next.js frontend/APIs + managed
+              Cloud Firestore/Auth/FCM scaling automatically with traffic.
+NFR-SCAL-02 Composite Firestore Indexing
+            - Configured via firebase/firestore.indexes.json to keep filtered
+              and sorted queries fast as catalogue/order volume grows.
+NFR-SCAL-03 Metadata-Driven Extensibility
+            - Runtime Form Builder allows adding new form fields without code
+              deployments; navigation, homepage copy, sizes, cities, and legal
+              text are CMS-driven from Firestore.
+NFR-SCAL-04 Provider Abstraction
+            - Mail layer supports switching between Brevo SMTP and Resend; AI
+              layer supports any OpenAI-compatible base URL/model via env vars;
+              Google Drive supports OAuth2 or Service Account credentials.
+
+--------------------------------------------------------------------------------
+3.5 USABILITY, RESPONSIVENESS & ACCESSIBILITY — NFR-UIX / NFR-ACC
+--------------------------------------------------------------------------------
+NFR-UIX-01 Multi-Viewport Responsive Design
+           - Web verified across mobile (360px), tablet (768px), laptop
+             (1024px), and desktop (1440px).
+           - Flutter adaptive shell supporting phone, tablet, and desktop
+             form factors.
+NFR-UIX-02 Editorial Luxury Visual Consistency
+           - Centralized tokens (`src/styles/tokens.ts`, `globals.css`, Flutter
+             `core/theme.dart`) ensuring unified Warm Canvas / Ink / Gold brand
+             language across both Web and Flutter.
+NFR-UIX-03 Inches-Only Domain Standardization
+           - Standardized dimension unit enforcement across UI, forms, emails,
+             catalogue, and AI concierge responses.
+NFR-ACC-01 Accessibility Baseline
+           - Semantic HTML, aria-hidden on decorative icons, accessible color
+             contrast tokens, keyboard-navigable controls, alt text fields on
+             media/journal assets, and reduced-motion friendly styling.
+
+--------------------------------------------------------------------------------
+3.6 COMPATIBILITY & PORTABILITY — NFR-COMP
+--------------------------------------------------------------------------------
+NFR-COMP-01 Cross-Browser Web Support
+            - Modern Evergreen browsers (Chrome, Safari, Edge, Firefox) on
+              desktop and mobile, including in-app webviews for UPI links.
+NFR-COMP-02 UPI App Compatibility
+            - Percent-encoded NPCI UPI URIs compatible with Google Pay, PhonePe,
+              Paytm, and BHIM.
+NFR-COMP-03 Flutter Multi-Platform Build Support
+            - Android (minSdk >= 23), iOS (alpha-removed launcher icons), Web,
+              Windows, and macOS configurations included.
+NFR-COMP-04 External Export Compatibility
+            - CSV includes UTF-8 BOM for clean Excel display of INR symbols and
+              Indic scripts; standard .xlsx and A4 PDF formats.
+
+--------------------------------------------------------------------------------
+3.7 MAINTAINABILITY, CODE QUALITY & TESTABILITY — NFR-MAINT / NFR-TEST
+--------------------------------------------------------------------------------
+NFR-MAINT-01 Strict Typing & Static Analysis
+             - TypeScript strict typecheck (`npm run typecheck`), ESLint
+               (`npm run lint`), and Flutter Lints (`flutter_lints ^5.0.0`).
+NFR-MAINT-02 Modular Architecture & Documentation
+             - Clean separation of UI components, domain types (`src/types/`),
+               repository layer, payment math, AI RAG, email, and Drive services.
+             - Existing operational docs: README.md, docs/PLAN.md,
+               docs/ADMIN_GUIDE.md, docs/HANDOVER_CHECKLIST.md.
+NFR-TEST-01  Automated Unit Testing
+             - Node/tsx test runner (`npm test`) covering payments/HMAC math
+               (payments.test.ts), Zod validators (validators.test.ts), AI
+               behavior (ai.test.ts), and users/Google Drive workflows
+               (users-and-drive.test.ts).
+             - Flutter widget test scaffold (`flutterapplication/test/widget_test.dart`).
+
+--------------------------------------------------------------------------------
+3.8 PRIVACY, COMPLIANCE & OBSERVABILITY — NFR-PRIV / NFR-OBS
+--------------------------------------------------------------------------------
+NFR-PRIV-01 Consent Management
+            - Explicit consent checkboxes on enquiries/order requests and
+              newsletter signups, plus cookie/GA4 ConsentBanner and working
+              self-service Unsubscribe flow.
+NFR-PRIV-02 Data Minimization & Role Scoping
+            - Customer data restricted to authenticated owner & authorized
+              studio staff; legal policy pages configurable from admin.
+NFR-OBS-01  Operational Health & Integration Diagnostics
+            - GET /api/health endpoint; Admin Settings panel displays live
+              configuration status for Firebase Admin, Google Drive, Razorpay,
+              and Mailer.
+NFR-OBS-02  Audit & Email Logs
+            - Order/payment actions logged in `orders/{id}/audit`.
+            - Outbound email campaigns recorded in `emailLogs` with mode,
+              recipients, sentCount, status, sentBy, and timestamp.
+
+================================================================================
+4. COST CALCULATION & CLIENT BILLING BREAKDOWN TEMPLATE
+================================================================================
+
+Use the checklists below to calculate one-time development billing (Softmax.in
+or internal estimation) AND ongoing third-party operating costs borne by the
+client. All financial figures are intentionally left [TBD].
+
+--------------------------------------------------------------------------------
+4.1 ONE-TIME DEVELOPMENT & DELIVERY LINE ITEMS (CAPITAL EXPENDITURE)
+--------------------------------------------------------------------------------
+Line Item | Module / Deliverable                               | Platform   | Complexity | Basis      | Effort [TBD] | Rate [TBD] | Amount [TBD]
+----------|----------------------------------------------------|------------|------------|------------|--------------|------------|-------------
+DEV-01    | Discovery, Architecture, Design System & Tokens    | Shared     | Medium     | Fixed/Hrs  | [TBD]        | [TBD]      | [TBD]
+DEV-02    | Firebase Setup, Rules, Indexes, Seed, Backup/Rest. | Cloud/Ops  | High       | Fixed/Hrs  | [TBD]        | [TBD]      | [TBD]
+DEV-03    | Public Website & Luxury Storefront (Home, Cat.,    | Next.js    | High       | Fixed/Hrs  | [TBD]        | [TBD]      | [TBD]
+          | Themes, Artwork Detail, Coming Soon, Custom, Coll. |            |            |            |              |            |
+DEV-04    | Space Visualizer, Reels Strip, Preloader & Motion  | Next.js    | Medium     | Fixed/Hrs  | [TBD]        | [TBD]      | [TBD]
+DEV-05    | Workshops Hub, Journal CMS, About, Contact, Legal  | Next.js    | Medium     | Fixed/Hrs  | [TBD]        | [TBD]      | [TBD]
+DEV-06    | Auth (Google Sign-In + One Tap) & Customer Dash.   | Next.js    | High       | Fixed/Hrs  | [TBD]        | [TBD]      | [TBD]
+DEV-07    | Order Request Form, Pincode Lookup, Map Picker,    | Next.js    | High       | Fixed/Hrs  | [TBD]        | [TBD]      | [TBD]
+          | File Upload & Custom SVG CAPTCHA                   |            |            |            |              |            |
+DEV-08    | Hybrid Payment Engine (Order Math, Razorpay Links, | Next.js +  | Very High  | Fixed/Hrs  | [TBD]        | [TBD]      | [TBD]
+          | Dynamic UPI QR, Checkout Verify, Webhook, Manual   | Backend    |            |            |              |            |
+          | UPI QR + UTR Review + Immutable Audit Log)         |            |            |            |              |            |
+DEV-09    | Web Studio Admin Console (14 Tabs + Sub-tabs +     | Next.js    | Very High  | Fixed/Hrs  | [TBD]        | [TBD]      | [TBD]
+          | Analytics + Runtime Form Builder + Site Toggles)   |            |            |            |              |            |
+DEV-10    | Google Drive API v3 OAuth/Service Account Pipeline | Backend    | High       | Fixed/Hrs  | [TBD]        | [TBD]      | [TBD]
+          | + Streaming Media Proxy + Instagram Reel Proxy     |            |            |            |              |            |
+DEV-11    | Email System (Brevo SMTP / Resend, Welcome, Order, | Backend    | Medium     | Fixed/Hrs  | [TBD]        | [TBD]      | [TBD]
+          | Payment, Bulk Composer, External /api/email/*)     |            |            |            |              |            |
+DEV-12    | AI Art Concierge (RAG + Grok + Hinglish) & AI      | Next.js +  | High       | Fixed/Hrs  | [TBD]        | [TBD]      | [TBD]
+          | Admin Agent (Natural-Language Entity Planner)      | Backend    |            |            |              |            |
+DEV-13    | Multilingual i18n (6 Languages), SEO (Sitemap,     | Next.js    | Medium     | Fixed/Hrs  | [TBD]        | [TBD]      | [TBD]
+          | JSON-LD, OG), GA4 & Consent Banner                 |            |            |            |              |            |
+DEV-14    | Web Data Export Suite (CSV, Excel .xlsx, A4 PDF)   | Next.js    | Low-Med    | Fixed/Hrs  | [TBD]        | [TBD]      | [TBD]
+DEV-15    | Flutter Studio Admin App (Core Shell, Theme, Auth, | Flutter    | High       | Fixed/Hrs  | [TBD]        | [TBD]      | [TBD]
+          | Adaptive Mobile/Desktop UI, App Cache, Icons)      |            |            |            |              |            |
+DEV-16    | Flutter 15 Admin Tabs (Enquiries, Workshops,       | Flutter    | Very High  | Fixed/Hrs  | [TBD]        | [TBD]      | [TBD]
+          | Contacts, Orders/Payments, Catalogue, Journal,     |            |            |            |              |            |
+          | Form Builder, Users, Email, Drive, Reels, Launch,  |            |            |            |              |            |
+          | Settings) + Native Media Picker & Video Player     |            |            |            |              |            |
+DEV-17    | Flutter FCM Push Notifications & Native Export/    | Flutter    | Medium     | Fixed/Hrs  | [TBD]        | [TBD]      | [TBD]
+          | Share Sheet (PDF, Excel, CSV via share_plus)       |            |            |            |              |            |
+DEV-18    | Automated Unit Tests, QA, Cross-Viewport Testing,  | QA/Ops     | Medium     | Fixed/Hrs  | [TBD]        | [TBD]      | [TBD]
+          | Security Rules Audit, Production Deployment & Docs |            |            |            |              |            |
+----------|----------------------------------------------------|------------|------------|------------|--------------|------------|-------------
+          | SUBTOTAL (Development & Delivery)                  |            |            |            |              |            | [TBD]
+          | Applicable Taxes / GST ([TBD]%)                    |            |            |            |              |            | [TBD]
+          | GRAND TOTAL (One-Time Build)                       |            |            |            |              |            | [TBD]
+
+--------------------------------------------------------------------------------
+4.2 RECURRING THIRD-PARTY INFRASTRUCTURE & OPERATING COSTS (CLIENT-PAID)
+--------------------------------------------------------------------------------
+Service / Vendor              | Purpose in Project                            | Billing Model                 | Est. Cost [TBD]
+------------------------------|-----------------------------------------------|-------------------------------|----------------
+Vercel Hosting                | Next.js Web App & Serverless APIs             | Hobby / Pro monthly           | [TBD]
+Firebase Blaze Plan           | Firestore DB, Auth, Storage, FCM, App Check   | Pay-as-you-go (free tier+)    | [TBD]
+Razorpay Payment Gateway      | Payment Links, Checkout, Dynamic UPI QR       | % per transaction + GST       | [TBD]
+Google Drive / Workspace      | Primary image & video media storage           | Personal 15GB / Google One /  | [TBD]
+                              |                                               | Workspace seat monthly        |
+Brevo SMTP / Resend           | Welcome, order, payment & bulk emails         | Free tier / volume monthly    | [TBD]
+Grok / OpenAI-Compatible AI   | Public Art Concierge + Admin AI Agent         | Per input/output token usage  | [TBD]
+Domain & DNS                  | Custom domain (e.g., rcastudiodesigns.com)    | Annual renewal                | [TBD]
+Google Play Developer Account | Android Flutter Admin App distribution        | One-time registration         | [TBD]
+Apple Developer Program       | iOS/macOS Flutter Admin App distribution      | Annual subscription (if used) | [TBD]
+AMC / Maintenance Retainer    | Bug fixes, SDK upgrades, backups, enhancements| Monthly / Quarterly / Annual  | [TBD]
+
+--------------------------------------------------------------------------------
+4.3 SUGGESTED BILLING MILESTONE & INVOICE STRUCTURE (FOR CLIENT AGREEMENT)
+--------------------------------------------------------------------------------
+[TBD] % — Advance / Project Kickoff (Requirements, Architecture, Firebase Setup)
+[TBD] % — Milestone 2: Next.js Public Storefront, Catalogue, Auth & Forms
+[TBD] % — Milestone 3: Payment Portal (Razorpay + UPI), Web Admin & AI Modules
+[TBD] % — Milestone 4: Flutter Studio Admin App (Android/iOS/Desktop builds)
+[TBD] % — Final Handover: Production Go-Live, DNS, Webhooks, Tests & Docs
+
+Optional Invoice Metadata Checklist:
+- Client Legal Entity, Billing Address, GSTIN (if applicable)
+- Vendor (Softmax.in) Legal Entity, Address, GSTIN / PAN, Bank / UPI details
+- HSN / SAC Code (software development / IT consulting)
+- Warranty / Hypercare support window & Change Request (CR) hourly rate
+- Source code & credential ownership transfer terms upon final payment
+
+================================================================================
+5. OPEN CLIENT INPUTS & TBD ITEMS (FROM DOCS/PLAN.MD & REPO REVIEW)
+================================================================================
+
+The following items are intentionally left blank/draft or require final client
+confirmation before full production billing closure:
+
+1. Master Size Dimensions (8 slots): Exact inch measurements (W x H / Diameter)
+   for Lotus Pond Signature, Intricate, and Padma Vana variations.
+2. Artwork Prices & Advance % Rules: Currently `null` (`showPrice: false`) for
+   pieces awaiting studio price confirmation.
+3. Unconfirmed / Draft Catalogue Collections:
+   - The Divine Collection (`status: draft`)
+   - Wall Installations — Floral Wall (`status: draft`)
+   - Texture Art (`status: coming_soon`, `launchAt: null`)
+4. Private Workshop Minimum Billing & Confirmed Online/Offline Dates.
+5. Final Legal Policy Copy (Privacy, Terms, Shipping/Delivery, Refund Policy).
+6. Final Studio Photography, Videos, Reels, Brand Logos, and Artist Bio/Press.
+7. Live Production Credentials (Firebase prod project, Google OAuth Client ID,
+   Razorpay live keys + webhook secret, live UPI VPA, Google Drive OAuth/SA +
+   folder ID, Brevo/Resend SMTP key, MAIL_API_KEY, Grok AI API key, GA4 ID).
+8. Commercial Decisions: Final quoted development fee, AMC rate, and third-party
+   account ownership assignment.
+
+================================================================================
+END OF DOCUMENT
+================================================================================
